@@ -3,8 +3,8 @@ name: pr
 description: >
   Implement a GitHub issue or a described change (a bug fix, a feature, anything a PR can
   resolve) in an isolated git worktree, get independent subagent reviews before anything is
-  pushed, fold them in, then open an assigned PR with before/after screenshots when the UI
-  changes. Use when the user invokes /wt:pr, or asks to fix a bug or implement an issue in a
+  pushed, fold them in, then open an assigned PR with before/after screenshots when it makes
+  a visible change. Use when the user invokes /wt:pr, or asks to fix a bug or implement an issue in a
   worktree and PR it.
 ---
 
@@ -13,11 +13,11 @@ the PR. Nothing leaves the machine until the findings are triaged and applied.
 
 **Authorization:** invoking this skill authorizes one local commit sequence on the worktree
 branch, one `git push` of it, one `gh pr create`, and the two status moves on the issue's
-project-board item described in Resolve the issue and Open the PR. When the PR has visual
-changes, it also authorizes sending the repo's screenshot generator a request, and starting
-that generator's thread when none exists (see Open the PR). Nothing else — no other branch,
-no force-push after the PR exists, no merge, no writes to the original checkout, no other edit
-to the issue.
+project-board item described in Resolve the issue and Open the PR. When the PR touches
+rendered code, it also authorizes sending the repo's screenshot generator a request, normal or
+check-only, and starting that generator's thread when none exists (see Screenshots and Open
+the PR). Nothing else. No other branch, no force-push after the PR exists, no merge, no
+writes to the original checkout, no other edit to the issue.
 
 **Heavy jobs.** Every repo's sessions share one Mac, so run heavy work through `wt heavy --`.
 It waits on `/tmp/heavy-jobs.lock` until the jobs ahead finish, then runs the command at low
@@ -116,9 +116,9 @@ merge `origin/<base>` into the branch. Run verification through `wt heavy`, then
 commits the same way Open the PR does. When what the PR does changed, update its description:
 read the current body with `gh pr view --json body -q .body`, change only the affected
 bullets, keep the `### Screenshots` section and the `Closes`/`Refs` line as they are, and write
-it back with `gh pr edit --body`. If the fix changes rendered UI, send one new screenshot
-request for the whole round as above, after the description edit. End with the same report
-line.
+it back with `gh pr edit --body`. If the fix touches rendered code, send one new screenshot
+request for the whole round as above, normal or check-only as Screenshots decides, after the
+description edit. End with the same report line.
 
 ## 1. Resolve the issue, then claim it
 
@@ -222,9 +222,20 @@ their `git pull`.
 ## 5. Screenshots
 
 Run this after the review findings are committed, so the after shots show the final state.
-It applies when the diff changes rendered UI: web pages, components, native app screens.
-Backend, CLI, docs, config, and refactors with no rendered difference skip this section and
-the screenshot follow-up, and neither the PR body nor the report mentions screenshots.
+Decide by whether a visible change is expected, not by which files changed. Rendered code is
+anything that draws web pages, components or native app screens, including their styles and
+tokens. Decide for the whole PR against its base, never for one round of commits. When the PR
+body already has a `### Screenshots` section, the request is always normal, so the generator
+can redo or remove the table.
+
+- **No rendered code changed**, as in backend, CLI, docs or config work. Skip this section and
+  the screenshot follow-up. Neither the PR body nor the report mentions screenshots.
+- **Rendered code changed, but nothing should look different**, as in a refactor, a rename, a
+  token move, or a dependency bump that reaches the UI. Send a check-only request. The
+  generator captures and diffs the screens the diff could affect, confirms nothing changed,
+  and adds nothing to the PR. The PR body never mentions it.
+- **A visible change is expected.** Send a normal request. The generator adds a table of the
+  visible changes to the PR.
 
 Each repo has one screenshot generator, a separate session that runs `/wt:shots`. It captures
 on its own worktree and dev servers and adds the Screenshots table to the PR. This run never
@@ -237,19 +248,23 @@ request for the batch. Never send a request per change.
 
 **Enumerate from the diff.** Each distinct visual change gets one row. When the same change
 repeats across many screens, show one representative screen and name the others in the row's
-label. Cover the states the diff touches (hover or focus, error, empty, loading, a mobile
-breakpoint, dark mode) when the change looks different there. Don't add states the change
-doesn't affect. Some screens only appear after an interaction (a button press, an open modal,
-a form error). List those from the diff and the PR description, with the steps to reach them.
+label. Cover the states and variants the diff touches (hover or focus, error, empty, loading,
+a mobile breakpoint, dark mode) only when the change looks different there. Mark a screen or
+state you list only to confirm nothing changed as "check only". It never gets a row. Don't ask for
+test evidence (a whole-app sweep, a functional run, timing strips) as rows. Some screens only
+appear after an interaction (a button press, an open modal, a form error). List those from the
+diff and the PR description, with the steps to reach them.
 
 **Write the request now, and send it under Open the PR** once the PR exists. Start it with
-`/wt:shots` and the PR URL, then give:
+`/wt:shots` and the PR URL, followed by `check-only` for a check-only request
+(`/wt:shots <url> check-only`). Then give:
 
 - How to reach each screen: the route, scenario or story, displays or breakpoints, and the
   exact list of steps or states. Name any app input (a colorway, a feature flag, a signed-in
   role) to use on both sides.
-- What changes on each screen, with coordinates where you know them, and which screens should
-  show no change.
+- Each screen marked "changes" or "check only". For a "changes" screen, say what changes,
+  with coordinates where you know them. Describe only this PR's change, since the generator
+  takes the before shots at the PR's own base, even on a stack.
 - Known noise and what to do about it: a live timer, a step that advances on its own, an
   enter animation.
 - Close-ups worth having, such as a small element on a large frame.
@@ -271,8 +286,9 @@ gh pr create --head <branch> --base <base> --assignee @me --title "…" --body "
 `gh pr create` prints the PR URL as its last line. Keep it for the steps below and the report.
 If it got lost, recover it with `gh pr view <branch> --json url -q .url`.
 
-With screenshots, send the screenshot request once the PR exists. The generator's thread is
-titled `Screenshot generator: <name>`, where `<name>` is `wt.name` in the repo's `.wt`.
+When this run sends a screenshot request, normal or check-only, send it once the PR exists.
+The generator's thread is titled `Screenshot generator: <name>`, where `<name>` is `wt.name`
+in the repo's `.wt`.
 
 - **In T3**, find it with `t3_thread_search` for "Screenshot generator" (it searches this
   project by default), skipping archived threads. Send the request with `t3_thread_send` and
@@ -300,7 +316,8 @@ A failed send doesn't count as a Stops failure. Say so in the report.
   instead so merging doesn't close the issue. Never mention the reviews, the subagents, or this
   skill — the body describes the branch's current state only.
 - If it stacks on another branch, it builds "on top of that branch", never "that branch's tip".
-- Leave out a Screenshots section. The generator adds one before the `Closes`/`Refs` line.
+- Leave out a Screenshots section. The generator adds one before the `Closes`/`Refs` line
+  when the PR has visible changes. Never mention a check-only pass.
 
 With the PR open, move the board item on from in-progress to whatever status means *awaiting
 review* (`Ready for review`, `In review`, …), using the same `item-edit` call as when you
@@ -322,8 +339,9 @@ Then:
 - What the reviews changed: findings applied, findings rejected + why.
 - Anything adjacent left alone deliberately, and any part of the issue a PR can't do.
 - A board move that claiming the issue or opening the PR couldn't make, and why.
-- Screenshots: the generator thread's link and that the request is queued. If no request
-  went out, why, and the request in a code block for the user to paste.
+- Screenshots: the generator thread's link and that the request is queued, saying when it's
+  check-only. If no request went out, why, and the request in a code block for the user to
+  paste.
 
 Leave out every line with nothing to say. Don't report an absent issue or board, a board move
 that went through, the worktree's path, or how to pull the branch; the user knows the layout.
@@ -339,14 +357,19 @@ message. Never poll.
 Check the reply against the diff. A screen that should have changed but showed no change, or
 a difference the diff doesn't explain, means the request or the code is wrong. If it's the
 request, send a corrected one the same way. If it's the code, tell the user rather than
-fixing it unasked. Then give the user a short follow-up: the table is on the PR, plus any
-unverified rows, layout problems, or rows the generator couldn't capture.
+fixing it unasked. The same goes for a difference on a check-only screen. If you meant that
+change, the request should have marked the screen "changes", so send a corrected one. If you
+didn't, it's a regression, so tell the user. A normal request that comes back with no rows
+means every "changes" screen was marked wrong. Check the diff again, and send a corrected
+request, check-only if nothing should look different. Then give the user a short follow-up:
+the table is on the PR, plus any unverified rows, layout problems, or rows the generator
+couldn't capture. A clean check-only reply needs only one line saying nothing changed.
 
-If the branch gets new commits that change rendered UI later in this session, send a new
-request so the generator redoes the table, once the whole batch is done and checked. Feedback
-that arrives while a request is still out goes into the same batch. In T3 the generator skips a
-queued request when a newer one for the same PR is behind it, so wait only on the newest
-request's run and ignore an earlier run's reply.
+If the branch gets new commits that touch rendered code later in this session, send a new
+request, normal or check-only as Screenshots decides, once the whole batch is done and
+checked. Feedback that arrives while a request is still out goes into the same batch. In T3
+the generator skips a queued request when a newer one for the same PR is behind it, so wait
+only on the newest request's run and ignore an earlier run's reply.
 
 ## Stops
 
