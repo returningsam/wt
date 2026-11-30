@@ -236,7 +236,8 @@ Container: <container path>.
 In scope: <…>. Out of scope: <…>.
 Settled: <approach chosen, answers already given>.
 Verification: <the repo's command>.
-Screenshots: finish and check all your changes, then send one request for the batch.
+Screenshots: if the PR touches rendered code, finish and check all your changes, then send
+one request for the batch, check-only when nothing should look different.
 
 This task authorizes /wt:pr's implementer and reviewer subagents.
 ```
@@ -301,12 +302,13 @@ contact a helper. You do it for them.
   request. Note it in the ledger.
 - **Keep the thread.** A helper's thread stays open until the user closes it or tells you to.
 
-A PR thread whose PR changes rendered UI writes its screenshot request to
-`<container>/.coordinator/shots/<branch, with / as ->.md` and asks you to run it. Leave that
-question pending while you send the file's contents to the generator. Write the generator's
-reply next to the request, with `-reply` before `.md`, then answer the question with that path.
-Do the same when the reply is a question or a decline. The PR thread checks the reply against
-its diff and may ask again with a corrected request.
+A PR thread whose PR touches rendered code writes its screenshot request to
+`<container>/.coordinator/shots/<branch, with / as ->.md` and asks you to run it. The request
+is check-only when nothing should look different. Leave that question pending while you send
+the file's contents to the generator. Write the generator's reply next to the request, with
+`-reply` before `.md`, then answer the question with that path. Do the same when the reply is
+a question or a decline. The PR thread checks the reply against its diff and may ask again
+with a corrected request.
 
 Each screenshot round ties up the runner and delays every other PR's requests, so keep to one
 round per batch of changes. When the user sends feedback for a PR whose screenshot question is
@@ -356,9 +358,10 @@ the screenshots pass, the description matches the head, the checks pass, and it 
 conflicts, run `gh pr ready <n>`, mark the row `ready`, and add reviewing and merging it to the
 user's next steps, in the recommended merge order (see Status and merge order and Ending each
 reply). Above the list, say that you'll see a merge the next time anything wakes you, or when
-they tell you. If the repo runs no checks on drafts, mark it ready without them; a check that
-then fails sends a fix round as usual. If the repo doesn't support drafts, skip the draft
-commands and keep the rest.
+they tell you. A clean check-only reply counts as passing screenshots, with no table on the
+PR, and a PR that touches no rendered code has no screenshots to wait on. If the repo runs no
+checks on drafts, mark it ready without them; a check that then fails sends a fix round as
+usual. If the repo doesn't support drafts, skip the draft commands and keep the rest.
 
 **Fix rounds** go to the PR's own thread, which already knows the issue, the diff, and the review
 findings, and works in the PR's worktree. Send with `t3_thread_send` and `mode: "queue"`, so a
@@ -372,10 +375,10 @@ Fix round <n> for <PR URL>.
 
 <the failing check's name and the relevant log lines, or the conflicting files>
 
-Fix only this, following the fix-round rules in /wt:pr's Coordinated runs. If it changes
-rendered UI, finish and check all your changes, then send one screenshot request for the batch.
-Ask me before any branching decision or anything outside the PR's scope, and end with the usual
-report line.
+Fix only this, following the fix-round rules in /wt:pr's Coordinated runs. If it touches
+rendered code, finish and check all your changes, then send one screenshot request for the
+batch. Ask me before any branching decision or anything outside the PR's scope, and end with
+the usual report line.
 ```
 
 After two rounds on one PR, ask the user before a third. If the PR thread was archived or

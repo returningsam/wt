@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Usage: wt shots-diff [--noise <dir>] [--crops <file>] [--removed <screen>]... [--fuzz <pct>]
-#                      <before-dir> <after-dir> <out-dir>
+# Usage: wt shots-diff [--noise <dir>] [--crops <file>] [--removed <screen>]...
+#                      [--check <screen>]... [--fuzz <pct>] <before-dir> <after-dir> <out-dir>
 #
 # Pairs each PNG in <after-dir> with the same name in <before-dir> and writes the PR's
 # screenshot rows to <out-dir>: a full shot per changed screen, then a padded 1:1 close-up per changed
@@ -8,6 +8,8 @@
 # each screen's count of differing pixels against it is printed as its noise, n/a when the
 # baseline has no such screen. A screen only <after-dir> has is new; one only <before-dir>
 # has is left out (a shared cache holds other PRs' screens) unless --removed names it.
+# --check names a screen to diff without a row: it gets its line, close-ups and sheet, with
+# files named check-*, and stays out of rows.md.
 # --fuzz is the colour distance, in percent, under which two pixels count as equal (3).
 #
 # A screen with more than six regions (a layout shift) gets no close-ups of its own. --crops
@@ -133,6 +135,7 @@ def main() -> None:
     parser.add_argument('--noise', type=Path)
     parser.add_argument('--crops', type=Path)
     parser.add_argument('--removed', action='append', default=[])
+    parser.add_argument('--check', action='append', default=[])
     parser.add_argument('--fuzz', default='3')
     parser.add_argument('before', type=Path)
     parser.add_argument('after', type=Path)
@@ -155,16 +158,28 @@ def main() -> None:
     unknown = [r for r in args.removed if r not in before or r in after]
     if unknown:
         sys.exit(f'wt shots-diff: --removed {", ".join(unknown)}: not a before-only screen')
+    unknown = [c for c in args.check if c not in after]
+    if unknown:
+        sys.exit(f'wt shots-diff: --check {", ".join(unknown)}: no after shot')
     stems = sorted(after | set(args.removed))
     unused = sorted(set(crops) - after)
     if unused:
         print(f'--crops names screens with no after shot: {", ".join(unused)}')
     rows: list[str] = []
     n = 0
+    check = False
+
+    def number() -> str:
+        nonlocal n
+        if check:
+            return 'check'
+        n += 1
+        return f'{n:02d}'
 
     def row(text: str, before: str, after: str, width: int) -> None:
         cell = lambda f: f'![{width}](./{f})' if f not in ('None', 'Removed') else f
-        rows.append(f'| {text} | {cell(before)} | {cell(after)} |')
+        if not check:
+            rows.append(f'| {text} | {cell(before)} | {cell(after)} |')
 
     def sheet(stem: str, pairs: list[tuple[str, str, int]]) -> None:
         parts: list[str] = []
@@ -176,17 +191,18 @@ def main() -> None:
 
     for stem in stems:
         b, a = args.before / f'{stem}.png', args.after / f'{stem}.png'
+        check = stem in args.check
+        only = 'check only, ' if check else ''
         if not b.exists() or not a.exists():
-            n += 1
             src = a if a.exists() else b
             w, h = size(src)
-            name = f'{n:02d}-{stem}-{"after" if a.exists() else "before"}.png'
+            name = f'{number()}-{stem}-{"after" if a.exists() else "before"}.png'
             shutil.copy(src, out / name)
             width = 300 if h > w else 420
             pair = ('None', name) if a.exists() else (name, 'Removed')
             row(f'{label(stem)}{" (new)" if a.exists() else " (removed)"}', *pair, width)
             sheet(stem, [(*pair, width)])
-            print(f'{stem}: {"new" if a.exists() else "removed"}')
+            print(f'{stem}: {only}{"new" if a.exists() else "removed"}')
             continue
         if size(b) != size(a):
             print(f'{stem}: SIZE MISMATCH {size(b)} before, {size(a)} after; retake one of them')
@@ -199,17 +215,16 @@ def main() -> None:
             noise = f' noise={count:g}' + (' NOISY: settle longer or mask it' if count else '')
         count = differing(b, a, fuzz)
         if count == 0:
-            print(f'{stem}: no change{noise}')
+            print(f'{stem}: {only}no change{noise}')
             continue
 
         W, H = size(b)
-        n += 1
-        full = n
+        full = number()
         width = 300 if H > W else 420
         for t, src in (('before', b), ('after', a)):
-            shutil.copy(src, out / f'{full:02d}-{stem}-{t}.png')
-        row(label(stem), f'{full:02d}-{stem}-before.png', f'{full:02d}-{stem}-after.png', width)
-        pairs = [(f'{full:02d}-{stem}-before.png', f'{full:02d}-{stem}-after.png', width)]
+            shutil.copy(src, out / f'{full}-{stem}-{t}.png')
+        row(label(stem), f'{full}-{stem}-before.png', f'{full}-{stem}-after.png', width)
+        pairs = [(f'{full}-{stem}-before.png', f'{full}-{stem}-after.png', width)]
         notes = []
         found = merged(regions(b, a, fuzz, work / f'mask-{stem}.png'), LARGE * W * H)
         if stem in crops:
@@ -235,8 +250,7 @@ def main() -> None:
                 draw += ['-draw', f'rectangle {x0 - cx},{y0 - cy} {x1 - cx - 1},{y1 - cy - 1}']
             for axis, at in crop['lines']:
                 draw += ['-draw', f'line {at - cx},0 {at - cx},{ch}' if axis == 'x' else f'line 0,{at - cy} {cw},{at - cy}']
-            n += 1
-            slug = f'{n:02d}-{stem}-{k}'
+            slug = f'{number()}-{stem}-{k}'
             for t, src in (('before', b), ('after', a)):
                 guides = [*GUIDE, *draw] if draw else []
                 magick(str(src), '-crop', f'{cw}x{ch}+{cx}+{cy}', '+repage', *guides, str(out / f'{slug}-{t}-close.png'))
@@ -247,7 +261,7 @@ def main() -> None:
         if not crops.get(stem):
             notes += [f'region {x1 - x0}x{y1 - y0}+{x0}+{y0}' for x0, y0, x1, y1 in found[:12]]
         sheet(stem, pairs)
-        print(f'{stem}: {count:g} px changed{noise}; ' + '; '.join(notes))
+        print(f'{stem}: {only}{count:g} px changed{noise}; ' + '; '.join(notes))
 
     left_out = sorted(before - after - set(args.removed))
     if left_out:

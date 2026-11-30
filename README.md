@@ -55,12 +55,12 @@ export PATH="$HOME/.claude/plugins/marketplaces/wt/bin:$PATH"
   worktrees and moves Claude's per-project history to the new path. Run it with the editor and
   dev servers closed; it moves the repo out from under anything open on it.
   Then run `/wt:setup` to write `.wt`.
-- `wt shots-diff [--noise <dir>] [--crops <file>] [--removed <screen>] <before-dir> <after-dir> <out-dir>`: pairs
+- `wt shots-diff [--noise <dir>] [--crops <file>] [--removed <screen>] [--check <screen>] <before-dir> <after-dir> <out-dir>`: pairs
   before and after screenshots by file name, counts the pixels that differ, and writes a PR
   table's images to `<out-dir>`. Each changed screen gets a full shot and a padded close-up of
   each changed region, a draft of the table's rows in `rows.md`, and a contact sheet per screen.
-  `--crops` gives close-ups by hand, and `--removed` adds a row for a screen the change removes.
-  Needs ImageMagick 7.
+  `--crops` gives close-ups by hand, `--removed` adds a row for a screen the change removes,
+  and `--check` diffs a screen without giving it a row. Needs ImageMagick 7.
 - `wt shots-attach <pr-url> <dir>`: uploads the screenshots `<dir>/body.md` names as PR
   attachments, turns them into `<img>` tags, and makes the file the PR's body. Needs gh 2.99.0
   or later.
@@ -92,15 +92,17 @@ The `pr` skill (`/wt:pr`) implements an issue in a worktree (a bug fix, a featur
 PR can resolve), runs independent reviews over it, then opens an assigned PR from `wt/<branch>`
 to `origin/<branch>`. It hands the implementation to one of the plugin's `implementer-*`
 agents, all on Opus, picking `medium`, `high`, or `xhigh` effort from how hard the work looks.
-When the change is visual, it sends the repo's screenshot generator a request saying which
-screens should change, starting that generator's T3 thread if none exists.
+When the change touches rendered UI, it sends the repo's screenshot generator a request that
+marks each screen as one that changes or one to check only, starting that generator's T3
+thread if none exists. For a change that shouldn't look different, the request is check-only.
 
 The `shots` skill (`/wt:shots`) runs in that generator session, one per repo. It captures the
 before and after states of a PR on its own `shots-runner` worktree and dev servers, so your
 `main/` checkout and dev environment stay untouched. It uploads the shots as attachments on
-the PR (gh 2.99.0 or later) and adds a before/after table to the PR body. A pixel diff finds
-each change, and a cropped, annotated close-up keeps a small change visible at table size.
-Requests are handled one at a time.
+the PR (gh 2.99.0 or later) and adds a before/after table of the PR's visible changes to the
+PR body. Screens that only confirm nothing changed are diffed but stay out of the table. A
+pixel diff finds each change, and a cropped, annotated close-up keeps a small change visible
+at table size. Requests are handled one at a time.
 
 The `coordinate` skill (`/wt:coordinate`) runs in a long-lived coordinator session, one per
 repo, inside T3 Code. You bring it issues or a goal. It checks them against open issues,

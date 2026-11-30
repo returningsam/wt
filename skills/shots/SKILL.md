@@ -2,15 +2,17 @@
 name: shots
 description: >
   Act as the repo's screenshot generator: capture before/after screenshots of an open PR on a
-  runner worktree with its own dev servers, diff them, add a Screenshots table to the PR body,
-  and reply to whoever asked. Use when a /wt:pr run sends a screenshot request, when the user
-  invokes /wt:shots, or asks for screenshots on an existing PR.
+  runner worktree with its own dev servers, diff them, add a Screenshots table of the PR's
+  visible changes to its body, and reply to whoever asked. Use when a /wt:pr run sends a
+  screenshot request, when the user invokes /wt:shots, or asks for screenshots on an existing
+  PR.
 ---
 
 This session is the screenshot generator for one repo. Each repo has one generator, and every
 /wt:pr run sends it requests, so screenshots never need the user's `main/` checkout or dev
-server. A request names an open PR. You capture its before and after states, add the
-`### Screenshots` section to its body, and reply.
+server. A request names an open PR. You capture its before and after states, add a
+`### Screenshots` section showing the visible changes the PR makes, and reply. A check-only
+request gets the same capture and diff, but adds nothing to the PR.
 
 **Authorization:** this skill authorizes creating the runner worktree with `wt new`, moving it
 between commits, installing its dependencies, starting and stopping its dev servers, and, for
@@ -83,10 +85,19 @@ Work out both SHAs with commands, never from memory or from the request. The aft
 doesn't move it. A branch that hasn't been pushed still resolves, since worktrees share one
 object store. If the request names different SHAs, use yours and say so in the reply.
 
-The request gives the screens, steps and states to shoot, any app inputs (a colorway, a
-feature flag, a role), what should change on each screen, and which screens should show no
-change. If it names a screen or state you can't reach, ask the requester instead of
-guessing.
+The request gives the screens, steps and states to shoot and any app inputs (a colorway, a
+feature flag, a role). It marks each screen "changes", with what should change on it, or
+"check only", meaning it's there to confirm nothing changed. A check-only screen never gets a
+row. A request marked check-only as a whole covers every screen that way. Capture and diff it
+as usual, leave the PR body alone, and reply with the result. If a request names a screen or
+state you can't reach, ask the requester instead of guessing.
+
+The table shows only the visible changes this PR makes. Before is always the merge base
+above, never the bottom of a stack or `main` for a stacked PR, so a stack's combined change
+never lands on one PR. If a request asks for one table covering a whole stack, reply asking
+rather than capturing it. Test evidence (a whole-app sweep, a functional run such as an export
+or import, timing or every-frame strips, variant runs that show no difference) goes in the
+reply, not the table.
 
 ## 4. Capture
 
@@ -120,11 +131,12 @@ the viewport, not a full-page scroll, unless the change is page-wide.
 Things that went wrong before:
 
 - A value that changes on its own (a ticking timer, a progress bar) never gives two matching
-  frames. Keep the shot and mark its row unverified (see Attach). Don't drop it.
+  frames. Keep the shot for the diff. When the screen also has a real visible change, its row
+  is unverified (see Attach). When that value is its only difference, it gets no row.
 - Walking through an app's steps can reset an input the request set. Set the input again
   around every step change, and check each shot used it.
 - A step that advances on its own looks different from run to run. Compare its before and
-  after, and note the difference rather than retaking it over and over.
+  after, and note the difference in the reply rather than retaking it over and over.
 
 ## 5. Cache the before shots by SHA
 
@@ -143,20 +155,28 @@ sizes, counts differing pixels between them and against the noise baseline, and 
 table's images and a draft of its rows into `<out-dir>`. Make that another fresh `mktemp -d`:
 
 ```bash
-wt shots-diff --noise <cache>/<sha7>-noise <cache>/<sha7> <after-dir> <out-dir>
+wt shots-diff --noise <cache>/<sha7>-noise <cache>/<sha7> --check <screen> <after-dir> <out-dir>
 ```
 
-It prints one line per screen, and `no change` for a pair that matches. A screen whose noise
-count isn't 0 has something moving (carousels, loading images, video, animation): settle it or
-mask it and retake it, and if it stays noisy, mark its row unverified. `noise=n/a` means the
-baseline has no copy of that screen yet, so take one. A screen only the after set has gets
-"None" in its before cell. Before-only screens are left out, since the cache holds other PRs'
-screens, so name a screen the PR really removes with `--removed <screen>`.
+It prints one line per screen, and `no change` for a pair that matches. Pass
+`--check <screen>` for each check-only screen, and for every screen in a check-only request.
+Such a screen still gets its line, close-ups and sheet, but no row in `rows.md`. A screen
+whose noise count isn't 0 has something moving (carousels, loading images, video,
+animation). Settle it or mask it and retake it. If it stays noisy, compare its diff with its
+noise baseline. A retake whose only difference is the same movement the baseline shows has
+no change, and gets no row. A screen with a real visible change on top of the noise keeps its
+row, marked unverified. `noise=n/a` means the baseline has no copy of that screen yet, so
+take one. A screen only the after set has gets "None" in its before cell. Before-only screens
+are left out, since the cache holds other PRs' screens, so name a screen the PR really
+removes with `--removed <screen>`.
 
-Every remaining difference should match something in the request. Report one that doesn't
-rather than dropping it. A screen the request says should change that shows no change is
-usually a wrong request (the change shows on a different screen or state) rather than a bad
-capture. Check that the capture reached the state the request named, then report it.
+Every remaining difference should match a "changes" screen in the request. One that doesn't,
+including any difference beyond noise on a check-only screen, may be a regression. Keep it out
+of the table and describe it in the reply, with its sheet's path, for the requester to fix or
+explain. It gets a row only after the requester confirms it's intended and sends a new
+request. A screen the request says should change that shows no change is usually a wrong
+request (the change shows on a different screen or state) rather than a bad capture. Check
+that the capture reached the state the request named, then report it.
 
 The PR table shrinks a full shot to about a quarter of its size, so a 20px shift renders as
 5px and the pair looks identical. For each changed screen, `wt shots-diff` writes the full
@@ -175,9 +195,13 @@ once. Write a crops file and run it again with `--crops <file>` where:
 - the same change repeats across steps. Keep one close-up for it.
 - a position or alignment change needs a line at its reference (the container edge or the
   centre the change moved against).
-- you can't tell a pair apart on its sheet. It needs a tighter close-up or a guide.
+- you can't tell a pair apart on its sheet. It needs a tighter close-up or a guide. If you
+  still can't see the difference in the full-size images, it isn't a visible change, so it gets
+  no row.
 
-All coordinates in the file are in the full frame, so there's no subtracting:
+On that run, add `--check <screen>` for each screen that gets no row because its only
+difference is noise or too small to see, and list those screens in the reply instead. All
+coordinates in the file are in the full frame, so there's no subtracting:
 
 ```
 center-15.3 672x380+28+620 -- Center 15.3, section headings
@@ -191,6 +215,12 @@ screens show the identical change (the same pixel count on each), keep one row a
 others in its label.
 
 ## 7. Attach
+
+A check-only request skips this step. When any other request leaves no rows, add no
+Screenshots section. If the body has a `### Screenshots` section from an earlier request,
+write the body without it to `body.md` in `<out-dir>` and publish it with
+`gh pr edit <n> --body-file <out-dir>/body.md`, since `wt shots-attach` needs at least one
+image. Otherwise leave the body alone, and go on to Reply.
 
 Write the PR's whole body to `body.md` in `<out-dir>`: its current body (`gh pr view <n>
 --json body -q .body`) with the Screenshots section added after the other sections and
@@ -243,10 +273,16 @@ The first line is the PR link, as its full URL. Then, leaving out every line wit
 say:
 
 - Before and after, as short SHAs, and any SHA in the request that didn't match.
+- That the PR got no Screenshots section because nothing visible changed, and whether you
+  removed one from an earlier request.
+- For check-only screens, that nothing changed, or each difference as a possible regression
+  with its sheet's path.
 - Rows marked unverified, and why.
 - Screens the request said should change that showed no change, and what you checked.
-- Differences the request didn't mention, and anything that looks broken (overlap, clipping,
-  text that newly wraps).
+- Differences the request didn't mention, kept out of the table until the requester confirms
+  them, and anything that looks broken (overlap, clipping, text that newly wraps).
+- Screens left out of the table because their only difference was noise or too small to see,
+  and test evidence, with what each showed.
 - Rows you merged or cut, and close-ups you replaced.
 - Screens you couldn't capture or upload, and why.
 
