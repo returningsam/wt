@@ -160,7 +160,7 @@ def main() -> None:
         sys.exit(f'wt shots-diff: --removed {", ".join(unknown)}: not a before-only screen')
     unknown = [c for c in args.check if c not in after]
     if unknown:
-        sys.exit(f'wt shots-diff: --check {", ".join(unknown)}: no after shot')
+        print(f'--check names screens with no after shot: {", ".join(unknown)}')
     stems = sorted(after | set(args.removed))
     unused = sorted(set(crops) - after)
     if unused:
@@ -205,7 +205,7 @@ def main() -> None:
             print(f'{stem}: {only}{"new" if a.exists() else "removed"}')
             continue
         if size(b) != size(a):
-            print(f'{stem}: SIZE MISMATCH {size(b)} before, {size(a)} after; retake one of them')
+            print(f'{stem}: {only}SIZE MISMATCH {size(b)} before, {size(a)} after; retake one of them')
             continue
         noise = ''
         if args.noise and not (args.noise / f'{stem}.png').exists():

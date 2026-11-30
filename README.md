@@ -92,7 +92,7 @@ The `pr` skill (`/wt:pr`) implements an issue in a worktree (a bug fix, a featur
 PR can resolve), runs independent reviews over it, then opens an assigned PR from `wt/<branch>`
 to `origin/<branch>`. It hands the implementation to one of the plugin's `implementer-*`
 agents, all on Opus, picking `medium`, `high`, or `xhigh` effort from how hard the work looks.
-When the change touches rendered UI, it sends the repo's screenshot generator a request that
+When the change touches rendered code, it sends the repo's screenshot generator a request that
 marks each screen as one that changes or one to check only, starting that generator's T3
 thread if none exists. For a change that shouldn't look different, the request is check-only.
 

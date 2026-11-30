@@ -359,7 +359,7 @@ conflicts, run `gh pr ready <n>`, mark the row `ready`, and add reviewing and me
 user's next steps, in the recommended merge order (see Status and merge order and Ending each
 reply). Above the list, say that you'll see a merge the next time anything wakes you, or when
 they tell you. A clean check-only reply counts as passing screenshots, with no table on the
-PR, and a PR that touches no rendered code has no screenshots to wait on. If the repo runs no
+PR, and so does a normal request that ends with no rows once its thread has resolved it. A PR that touches no rendered code has no screenshots to wait on. If the repo runs no
 checks on drafts, mark it ready without them; a check that then fails sends a fix round as
 usual. If the repo doesn't support drafts, skip the draft commands and keep the rest.
 

@@ -88,13 +88,14 @@ object store. If the request names different SHAs, use yours and say so in the r
 The request gives the screens, steps and states to shoot and any app inputs (a colorway, a
 feature flag, a role). It marks each screen "changes", with what should change on it, or
 "check only", meaning it's there to confirm nothing changed. A check-only screen never gets a
-row. A request marked check-only as a whole covers every screen that way. Capture and diff it
-as usual, leave the PR body alone, and reply with the result. If a request names a screen or
-state you can't reach, ask the requester instead of guessing.
+row. A request whose first line ends in `check-only` makes every screen in it check only.
+Capture and diff it as usual, leave the PR body alone, and reply with the result. If a
+check-only request also marks a screen "changes", or names a screen or state you can't reach,
+ask the requester instead of guessing.
 
 The table shows only the visible changes this PR makes. Before is always the merge base
-above, never the bottom of a stack or `main` for a stacked PR, so a stack's combined change
-never lands on one PR. If a request asks for one table covering a whole stack, reply asking
+above, never the bottom of a stack or `main` for a stacked PR, so one PR's table never shows
+a stack's combined change. If a request asks for one table covering a whole stack, reply asking
 rather than capturing it. Test evidence (a whole-app sweep, a functional run such as an export
 or import, timing or every-frame strips, variant runs that show no difference) goes in the
 reply, not the table.
@@ -160,12 +161,14 @@ wt shots-diff --noise <cache>/<sha7>-noise <cache>/<sha7> --check <screen> <afte
 
 It prints one line per screen, and `no change` for a pair that matches. Pass
 `--check <screen>` for each check-only screen, and for every screen in a check-only request.
-Such a screen still gets its line, close-ups and sheet, but no row in `rows.md`. A screen
-whose noise count isn't 0 has something moving (carousels, loading images, video,
+Such a screen still gets its line, close-ups and sheet, but no row in `rows.md`. Leave a
+screen you couldn't capture out of `--check` and name it in the reply.
+
+A screen whose noise count isn't 0 has something moving (carousels, loading images, video,
 animation). Settle it or mask it and retake it. If it stays noisy, compare its diff with its
-noise baseline. A retake whose only difference is the same movement the baseline shows has
-no change, and gets no row. A screen with a real visible change on top of the noise keeps its
-row, marked unverified. `noise=n/a` means the baseline has no copy of that screen yet, so
+noise baseline. When the only difference is the movement the baseline also shows, the screen
+has no change and gets no row. When a real visible change sits on top of the noise, it keeps
+its row, marked unverified. `noise=n/a` means the baseline has no copy of that screen yet, so
 take one. A screen only the after set has gets "None" in its before cell. Before-only screens
 are left out, since the cache holds other PRs' screens, so name a screen the PR really
 removes with `--removed <screen>`.
@@ -199,9 +202,7 @@ once. Write a crops file and run it again with `--crops <file>` where:
   still can't see the difference in the full-size images, it isn't a visible change, so it gets
   no row.
 
-On that run, add `--check <screen>` for each screen that gets no row because its only
-difference is noise or too small to see, and list those screens in the reply instead. All
-coordinates in the file are in the full frame, so there's no subtracting:
+All coordinates in the file are in the full frame, so there's no subtracting:
 
 ```
 center-15.3 672x380+28+620 -- Center 15.3, section headings
@@ -213,6 +214,10 @@ A screen named in the file takes only those close-ups. Drop the close-up rows th
 shot already shows clearly at its width (a new screen, a large layout change). When several
 screens show the identical change (the same pixel count on each), keep one row and name the
 others in its label.
+
+The table comes from the last run's `rows.md`. Before writing it, run `wt shots-diff` once more
+when any screen should get no row (its only difference is noise, or too small to see) and
+still has one. Add `--check <screen>` for each, and name them in the reply.
 
 ## 7. Attach
 

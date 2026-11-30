@@ -3,8 +3,8 @@ name: pr
 description: >
   Implement a GitHub issue or a described change (a bug fix, a feature, anything a PR can
   resolve) in an isolated git worktree, get independent subagent reviews before anything is
-  pushed, fold them in, then open an assigned PR with before/after screenshots when the UI
-  changes. Use when the user invokes /wt:pr, or asks to fix a bug or implement an issue in a
+  pushed, fold them in, then open an assigned PR with before/after screenshots when it makes
+  a visible change. Use when the user invokes /wt:pr, or asks to fix a bug or implement an issue in a
   worktree and PR it.
 ---
 
@@ -16,7 +16,7 @@ branch, one `git push` of it, one `gh pr create`, and the two status moves on th
 project-board item described in Resolve the issue and Open the PR. When the PR touches
 rendered code, it also authorizes sending the repo's screenshot generator a request, normal or
 check-only, and starting that generator's thread when none exists (see Screenshots and Open
-the PR). Nothing else — no other branch, no force-push after the PR exists, no merge, no
+the PR). Nothing else. No other branch, no force-push after the PR exists, no merge, no
 writes to the original checkout, no other edit to the issue.
 
 **Heavy jobs.** Every repo's sessions share one Mac, so run heavy work through `wt heavy --`.
@@ -224,7 +224,9 @@ their `git pull`.
 Run this after the review findings are committed, so the after shots show the final state.
 Decide by whether a visible change is expected, not by which files changed. Rendered code is
 anything that draws web pages, components or native app screens, including their styles and
-tokens.
+tokens. Decide for the whole PR against its base, never for one round of commits. When the PR
+body already has a `### Screenshots` section, the request is always normal, so the generator
+can redo or remove the table.
 
 - **No rendered code changed**, as in backend, CLI, docs or config work. Skip this section and
   the screenshot follow-up. Neither the PR body nor the report mentions screenshots.
@@ -247,15 +249,15 @@ request for the batch. Never send a request per change.
 **Enumerate from the diff.** Each distinct visual change gets one row. When the same change
 repeats across many screens, show one representative screen and name the others in the row's
 label. Cover the states and variants the diff touches (hover or focus, error, empty, loading,
-a mobile breakpoint, dark mode) only when the change looks different there. A screen or state
-listed only to confirm nothing changed is "check only", and never gets a row. Don't ask for
+a mobile breakpoint, dark mode) only when the change looks different there. Mark a screen or
+state you list only to confirm nothing changed as "check only". It never gets a row. Don't ask for
 test evidence (a whole-app sweep, a functional run, timing strips) as rows. Some screens only
 appear after an interaction (a button press, an open modal, a form error). List those from the
 diff and the PR description, with the steps to reach them.
 
 **Write the request now, and send it under Open the PR** once the PR exists. Start it with
-`/wt:shots` and the PR URL, and for a check-only request, say so on that first line. Then
-give:
+`/wt:shots` and the PR URL, followed by `check-only` for a check-only request
+(`/wt:shots <url> check-only`). Then give:
 
 - How to reach each screen: the route, scenario or story, displays or breakpoints, and the
   exact list of steps or states. Name any app input (a colorway, a feature flag, a signed-in
@@ -357,9 +359,11 @@ a difference the diff doesn't explain, means the request or the code is wrong. I
 request, send a corrected one the same way. If it's the code, tell the user rather than
 fixing it unasked. The same goes for a difference on a check-only screen. If you meant that
 change, the request should have marked the screen "changes", so send a corrected one. If you
-didn't, it's a regression, so tell the user. Then give the user a short follow-up: the table
-is on the PR, plus any unverified rows, layout problems, or rows the generator couldn't
-capture. A clean check-only reply needs only one line saying nothing changed.
+didn't, it's a regression, so tell the user. A normal request that comes back with no rows
+means every "changes" screen was marked wrong. Check the diff again, and send a corrected
+request, check-only if nothing should look different. Then give the user a short follow-up:
+the table is on the PR, plus any unverified rows, layout problems, or rows the generator
+couldn't capture. A clean check-only reply needs only one line saying nothing changed.
 
 If the branch gets new commits that touch rendered code later in this session, send a new
 request, normal or check-only as Screenshots decides, once the whole batch is done and
