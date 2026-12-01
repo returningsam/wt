@@ -1,23 +1,25 @@
 #!/bin/zsh
-# Usage: wt rm [--force] <branch | worktree path>
+# Usage: wt rm [--force | --merged] <branch | worktree path>
 #
 # Removes a worktree made by wt new and its wt/<branch> branch. <branch> in main/
 # goes back to tracking origin/<branch>, or is deleted if it holds no unmerged work.
 # Refuses when the worktree is dirty or wt/<branch> has commits nowhere else, unless --force.
+# --merged skips only the second check, for a branch a squash-merged PR contains.
 
 set -euo pipefail
 
 die() { print -u2 -- "wt rm: $1"; exit 1; }
 
-force= target=
+force= merged= target=
 while (( $# )); do
   case $1 in
     -f|--force) force=1; shift ;;
+    --merged) merged=1; shift ;;
     -*) die "unknown option $1" ;;
     *) target=$1; shift ;;
   esac
 done
-[[ -n $target ]] || die "usage: wt rm [--force] <branch | worktree path>"
+[[ -n $target ]] || die "usage: wt rm [--force | --merged] <branch | worktree path>"
 
 if [[ -d $target ]]; then
   common=$(git -C $target rev-parse --path-format=absolute --git-common-dir) || die "not a git worktree: $target"
@@ -47,8 +49,10 @@ reachable() {
 }
 
 if [[ -z $force ]]; then
-  [[ -z $(git -C $dir status --porcelain) ]] || die "uncommitted changes in $dir (use --force)"
-  reachable $wtb || die "$wtb has commits not on $branch, origin/$branch, or $default (use --force)"
+  [[ -z $(git -C $dir status --porcelain --untracked-files=normal --ignore-submodules=none) ]] ||
+    die "uncommitted changes in $dir (use --force)"
+  [[ -n $merged ]] || reachable $wtb ||
+    die "$wtb has commits not on $branch, origin/$branch, or $default (use --force)"
 fi
 
 g worktree remove ${force:+--force} $dir

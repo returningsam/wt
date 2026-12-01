@@ -349,7 +349,7 @@ Then:
 
 Leave out every line with nothing to say. Don't report an absent issue or board, a board move
 that went through, the worktree's path, or how to pull the branch; the user knows the layout.
-Leave the worktree on disk, and clean up with `wt rm <branch>` only if the user asks.
+Leave the worktree on disk. `wt gc` removes it after the PR merges.
 
 ## 8. Screenshot follow-up
 

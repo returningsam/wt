@@ -69,4 +69,6 @@ else
   g branch -q --track $branch $wtb
 fi
 
+${0:A:h}/gc --register || true
+
 print -r -- $dir
