@@ -46,7 +46,7 @@ coordinator thread the brief names, with `t3_thread_send` and `mode: "queue"`. S
 message with your key from the brief (P3 here) and its kind, then the content:
 
 - `P3 question:` for anything you need decided. End your turn after it.
-- `P3 status:` when the PR opens (`PR open <URL>, branch <wt/branch>`) and when you're blocked.
+- `P3 status:` when the PR opens (`PR open <URL>, branch <wt/branch>`).
 - `P3 screenshots: <request path>` to have the coordinator run a screenshot request. End your
   turn after it.
 - `P3 report:` with the report, at the end of the first run and of each fix round, or when the
@@ -55,7 +55,12 @@ message with your key from the brief (P3 here) and its kind, then the content:
 The coordinator's reply arrives as a new message in this thread, starting with `Answer:`,
 `Screenshots reply:`, `Feedback, no screenshot run:`, or `Fix round <n>`. If a send fails, put
 the message in your final message of the turn instead, where the coordinator's liveness check
-reads it.
+reads it. If an answer to an `AskUserQuestion` says the real answer will follow as a message,
+end your turn and wait for it.
+
+A brief that says "for one fix round only" skips sections 1 to 8. Confirm the branch with `git
+status -sb`, run the Fix rounds steps below on the fix-round message in the brief, and end with
+a report message.
 
 **Ask instead of deciding.** Unless the brief settles it, send a question and wait for the
 answer before:

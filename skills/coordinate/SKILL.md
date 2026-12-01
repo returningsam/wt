@@ -24,7 +24,8 @@ branching, or approach. You never edit code yourself.
   that need no branching decision;
 - answering PR threads' questions that the plan, a standing approval, or an earlier decision
   already settles;
-- stopping your own PR threads with `t3_thread_interrupt` once the user agrees to cancel one;
+- stopping your own PR threads with `t3_thread_interrupt` once the user agrees to cancel one,
+  and settling them with `t3_thread_organize` once their PR merges or their row is dropped;
 - finding or starting the repo's helper sessions, sending them requests, cancelling your own
   requests that are still queued there, and asking them to free resources;
 - watching the PRs, retargeting a stacked PR onto the branch its parent merged into, and editing
@@ -118,7 +119,8 @@ in Follow the PRs and set both from it. Write the ledger before ending any turn 
 something, and rewrite rows in place.
 
 The ledger starts with two lines, `Repo: <owner>/<repo>` and `Container: <path>`, and a third,
-`Liveness check: <scheduled task ID>`, while one exists. Then come these sections:
+`Liveness check: <scheduled task ID>, last run <time>`, while one exists. Then come these
+sections:
 
 - **Standing approvals.** What the user allowed without asking again, its scope (one PR, this
   batch, always), and the date.
@@ -212,6 +214,8 @@ answer. Session news and status go above it.
   say it above the list ("P2 isn't ready to merge until the fix lands").
 - When there's nothing to do, leave out the heading and list and end with the line "No next
   steps for now."
+- A turn the scheduled liveness check started and that found nothing to act on is the exception
+  (see The scheduled check).
 
 ```
 **Your next steps**
@@ -259,8 +263,8 @@ triages review findings. The implementer and reviewers choose their own effort.
   concurrency, a public API, or money.
 
 Don't pick branch names. T3 names each PR thread's branch, and /wt:pr renames it to the repo's
-convention before pushing. The base is the
-integration branch CLAUDE.md names, else the default branch.
+convention before pushing. The base is the integration branch CLAUDE.md names, else the default
+branch.
 
 Show the plan as a table, then the questions it needs answered and how many PR threads will run
 at once (three unless the user says otherwise):
@@ -292,16 +296,21 @@ t3_thread_launch(title: "P1: <title>", message: <brief>,
 ```
 
 Invoking /wt:coordinate is the user asking for these PR threads, so start them with
-`t3_thread_launch` even though T3 keeps that tool for threads the user asks for. A stacked PR
-uses `baseRef: "origin/<parent-branch>"`. Leave out `projectId` and the modes so the PR thread
-inherits this thread's, and leave out `branch`. `t3_thread_list` gives this thread's ID as
-`currentThreadId`, and its row gives the model, provider instance, and title.
-`t3_environment_read` gives the environment ID. Setting effort needs `modelSelection`, which
-needs a model, so pass this thread's own; /wt:pr is a Claude Code skill, so a PR thread on
-another provider can't run it. When the call errors or its reply is lost, call again with the
-same `clientRequestId`. Record the thread ID and link in the ledger, mark the row `running` and
-owing a report, start the scheduled check if none exists (see PR threads' messages), and end
-the turn.
+`t3_thread_launch` even though T3 keeps that tool for threads the user asks for.
+
+- A stacked PR uses `baseRef: "origin/<parent-branch>"`.
+- Leave out `projectId`, the modes, and `branch`. The PR thread inherits this thread's project
+  and modes, and T3 names the branch.
+- `t3_thread_list` gives this thread's ID as `currentThreadId`, and its row gives the model,
+  provider instance, and title. `t3_environment_read` gives the environment ID.
+- Setting effort needs `modelSelection`, which needs a model, so pass this thread's own. /wt:pr
+  is a Claude Code skill, so a PR thread on another provider can't run it.
+- When the call errors or its reply is lost, call again with the same `clientRequestId`. A
+  resend or a replacement thread needs a new one, such as `<repo>-P1-r2-<date>`, since the old
+  one returns the original thread.
+
+Record the thread ID and link in the ledger, mark the row `running` and owing a report, start
+the scheduled check if none exists (see PR threads' messages), and end the turn.
 
 The PR thread sees only its brief, so the brief carries everything. Lead with the issue number
 and the change, since T3 may name the branch from it:
@@ -339,7 +348,8 @@ name it by its link. Each message's first line says who it's from and what it is
   `Fix round <n> for <PR URL>.`, or `Send your report.`
 
 A PR thread ends its turn after a question or a screenshots message and waits for your reply,
-which reaches it as a new message.
+which reaches it as a new message. Sending `Answer:` or `Screenshots reply:` puts the row back
+to its working status: `running`, `pr-open`, or `fixing`.
 
 **Questions.** A coordinated /wt:pr thread asks instead of deciding anything on the "Ask first"
 list.
@@ -353,30 +363,50 @@ list.
 A status message that says the thread is blocked is a question. Screenshots messages go to
 Helper sessions, and reports to Reports.
 
-**The liveness check.** A crashed PR thread may send nothing, so at the start of every turn,
-read each PR thread that owes you a report with `t3_thread_read` and `limit: 1`. Skip one
-waiting on your answer to a question or a screenshots message, including one this turn brings.
+**Report owed.** A row owes a report from its dispatch, a fix round, or a resend. Clear the flag
+when its report arrives, when the liveness check brings it to the user, and when the row merges,
+is dropped, or is cancelled. Once no row owes a report, or the user stops coordinating, delete
+the scheduled check with `delete_scheduled_task` and remove its ledger line.
 
+**The liveness check.** A crashed PR thread may send nothing, so at the start of every turn,
+read each PR thread that owes you a report with `t3_thread_read` and `limit: 1`. Skip a row that
+is `asking` with a question open to the user, has a screenshot request `held` or `sent`, or
+whose question or screenshots message arrived this turn.
+
+- Missing or archived, or the read errors: clear its report owed and mark the row `asking`.
+  Offer the user a resend, or a replacement thread as Fix rounds describes when its PR is open.
 - `pendingRequestCount` above 0: it used `AskUserQuestion` anyway. List its requests with
-  `t3_pending_request` `list`, passing its thread ID, read each, and answer it as Questions
-  says, with `respond`. Key `answers` by each question's `id`, copied exactly as `read` returns
-  it. The `id` is often the full question text, not its `header`, and a key that doesn't match
-  reaches the thread as an empty answer. Answer every question in one `respond`, and one still
-  open with a note that the answer will follow as a message. Then remind it to message you.
-- Still working (`running`, `starting`, `queued`, or `preparing`): leave it.
-- `idle` or `completed`: read its last few messages. Handle a report you find there as Reports
-  says. Otherwise send `Send your report.` once and note it in the ledger. If it's still silent
-  at the next check, mark the row `asking` and bring it to the user.
-- `failed`, `interrupted`, or `cancelled`: handle it as Reports says.
+  `t3_pending_request` `list` and its thread ID, then `read` each. Answer them all in one
+  `respond`, deciding each as Questions says. Key `answers` by each question's `id`, copied
+  exactly as `read` returns it. The `id` is often the full question text, not its `header`, and
+  a key that doesn't match reaches the thread as an empty answer. For a question the user still
+  has to answer, say the answer will follow as a message. Then remind the thread to message you.
+- `running`, `starting`, `queued`, or `preparing`: leave it.
+- `idle` or `completed`: read its last few messages. If the last is a report, handle it under
+  Reports. If it's a question, a screenshots message, or a blocked status, handle it as
+  Questions or Helper sessions says. Otherwise send `Send your report.` and note it in the
+  ledger. If it's still silent at the next check, clear its report owed, mark the row `asking`,
+  and bring it to the user.
+- `failed`, `interrupted`, or `cancelled` (a usage limit or a crash, for example): clear its
+  report owed, mark the row `asking`, tell the user the status, and offer to resend. Resending
+  is a spend decision.
+
+Then, for each row whose screenshot request is `sent`, read the generator's thread. If that
+request's run has finished, read the reply and relay it as Helper sessions says. This catches a
+`t3_thread_wait` that timed out.
 
 **The scheduled check.** While any row owes a report, keep one scheduled task bound to this
 thread: `schedule_task` with the title `Liveness check: <name>`, `schedule: {type: "interval",
 everyMs: 1200000}`, `bindToCurrentThread: true`, and the prompt "Coordinator liveness check:
-read the ledger and run the liveness check." Twenty minutes finds a dead thread within about one
-/wt:pr run's length and adds three turns an hour while PR threads run. Create it with the first
-dispatch and record its ID in the ledger header. Delete it with `delete_scheduled_task` once no
-row owes a report. After a compaction or restart, look for it in the ledger and in
-`list_scheduled_tasks` before creating one, and delete any duplicate.
+read the ledger and run the liveness check. If no row owes a report, delete this scheduled
+task." At 20 minutes, a dead thread goes unnoticed for at most 20 minutes, at a cost of three
+coordinator turns an hour. Create it with the first dispatch, and keep its ID and the time of
+the last check in the ledger header. After a compaction or restart, look in
+`list_scheduled_tasks` for that exact title before creating one, and delete any duplicate.
+
+A turn the scheduled check started that finds nothing to act on ends with no reply text, or at
+most one line, and no next steps. When the last check ran less than 20 minutes ago, because the
+wake queued behind another turn, do nothing.
 
 ## 7. Reports
 
@@ -387,15 +417,18 @@ row `pr-open`, and in this same turn link the PR to this thread with `link_pull_
 watch it (see Follow the PRs). Start whatever the PR unblocked.
 
 A report message ends a PR thread's first run or a fix round. Its last line names the PR, its
-head SHA, its branch, and its state, or says why it stopped. Clear the row's report owed.
+head SHA, its branch, and its state, or says why it stopped. A report counts only if it came
+after your last message to that thread, so an earlier round's report isn't taken for the new
+one. Ignore a report for a row that no longer owes one. Clear the row's report owed.
 
 - **PR open.** Mark the row `pr-open` and run the ready check.
 - **Stopped without a PR.** No real defect, the scope grew, or verification failed. Mark it
   `asking` and bring the PR thread's reason to the user. Retry alone only after a transient
   failure, and only once.
-- **Failed, interrupted, or cancelled** (a usage limit or a crash, for example), as the
-  liveness check finds it. Mark it `asking`, tell the user the status, and offer to resend.
-  Resending is a spend decision.
+
+**Cancelling.** When the user agrees to cancel a PR thread, stop it with `t3_thread_interrupt`
+and `stop: true`, clear its report owed, mark the row `dropped`, and settle the thread. If it has
+an open PR, ask whether to close it (Stopping and cleanup), and keep the row until they answer.
 
 Tell the user each change in one line: the PR key, its new status, and what happens next. Put
 what they need to do in the next steps (see Ending each reply).
@@ -452,8 +485,8 @@ hold.
 ## 9. Follow the PRs
 
 Watch each open PR with `watch_pull_request`. T3 wakes this thread on checks, comments, and
-conflicts. PR threads never watch. Never poll, except for the scheduled liveness check, since a
-crashed PR thread sends nothing and nothing else would wake you. On a wake:
+conflicts. PR threads never watch. Never poll. The scheduled liveness check is the only
+exception, since a crashed PR thread sends nothing and nothing else would wake you. On a wake:
 
 - **A failing check the PR caused**, including a failed preview deployment: send a fix round. A
   failure the PR didn't cause (a flaky test, an outage) goes to the user with what you found.
@@ -463,7 +496,8 @@ crashed PR thread sends nothing and nothing else would wake you. On a wake:
   the user brings one here, treat it as a request.
 - **A bot comment** (preview deployment status and links): ignore it.
 - **Closed without merging**, on a wake or found by the turn-start refresh: mark the row
-  `dropped`, unlink it with `unlink_pull_request`, and tell the user. If another row is stacked
+  `dropped`, unlink it with `unlink_pull_request`, settle its PR thread with
+  `t3_thread_organize` `action: "settle"`, and tell the user. If another row is stacked
   on it or depends on it, ask the user what happens to those rows (Branching), and keep the
   dropped row in the ledger until they answer. Then move it to `archive.md`.
 - **Watching stopped** after repeated comment-only wakes: call `watch_pull_request` again.
@@ -471,6 +505,7 @@ crashed PR thread sends nothing and nothing else would wake you. On a wake:
 T3 doesn't wake you when a PR merges. When the refresh at the start of a turn finds one, mark
 the row `merged`, call `unwatch_pull_request`, and unlink it with `unlink_pull_request` (or
 `unlink_pull_requests` with states merged and closed), so this thread lists only open PRs.
+Settle its PR thread with `t3_thread_organize` `action: "settle"`.
 Retarget each PR stacked on it with `gh pr edit <n> -R <owner>/<repo> --base <branch>` onto
 the branch it merged into, unless GitHub already did, and send a fix round if that leaves a
 conflict.
@@ -518,10 +553,10 @@ After two rounds on one PR, ask the user before a third. If the PR thread was ar
 deleted, start a new one with `t3_thread_launch` as Dispatch does, but with `workspaceStrategy:
 {type: "existing_worktree", worktreePath: <the ledger's worktree path>}`. If the worktree is gone
 too, recreate it first with `wt new <branch>` from `<main>`, which starts from the local
-`wt/<branch>` or the pushed branch. The brief starts with "Run the /wt:pr skill for one fix
-round only. Coordinated run for the <name> coordinator.", then gives its key, this thread's ID,
-an instruction to confirm the branch with `git status -sb`, the container path, the PR base, and
-the fix-round message. Record the new thread's ID and link in the row.
+`wt/<branch>` or the pushed branch. Give the launch a new `clientRequestId`. The brief starts
+with "Run the /wt:pr skill for one fix round only. Coordinated run for the <name> coordinator.",
+then gives its key, this thread's ID, the container path, the PR base, and the fix-round
+message. Record the new thread's ID and link in the row.
 
 When only the description is stale and the PR thread is gone, edit it yourself: read the
 current body with `gh pr view <n> -R <owner>/<repo> --json body -q .body`, change only the
@@ -556,5 +591,7 @@ removed. Point the user at `/wt:clean` for worktrees either leaves.
   section and merged or dropped rows out as The ledger describes. Then rebuild it, starting
   with its header, with open PRs only, from `gh pr list -R <owner>/<repo> --state open --author
   @me --limit 100 --json number,title,url,isDraft,headRefName,baseRefName` and the open PR
-  threads, with draft PRs as `pr-open` and the rest as `ready`. Never rebuild `decisions.md`.
+  threads, with draft PRs as `pr-open` and the rest as `ready`. Find the scheduled check in
+  `list_scheduled_tasks` by its exact title, and delete any duplicate. Never rebuild
+  `decisions.md`.
   Show the user what you rebuilt, and continue once they confirm.
