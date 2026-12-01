@@ -33,7 +33,7 @@ yourself.
 - writing files in `<container>/.coordinator/`.
 
 Everything on the "Ask first" list needs the user's yes. Never edit code, merge, force-push,
-rewrite a `wt/` branch, write in `main/`, publish a release, or comment or review on GitHub.
+rewrite a `wt/` branch, write in `<main>`, publish a release, or comment or review on GitHub.
 
 ## 1. Take the role
 
@@ -41,27 +41,52 @@ Check these in order, and stop with the reason at the first one that fails:
 
 1. **T3.** `delegate_task` is what starts PR threads. Outside T3, don't fall back to the Agent
    tool or a Workflow.
-2. **A git checkout at the project root.** T3 creates each PR thread's worktree from the
-   project's root. If `git rev-parse --show-toplevel` fails in this thread's starting folder (a
-   project rooted at the wt container, for example), stop.
-3. **The wt layout.** Read `wt.name` from the repo's `.wt` (`git config -f <container>/.wt
-   wt.name`; the container is the main checkout's parent). With no `.wt`, stop as /wt:pr does
-   and offer `/wt:setup`.
+2. **The wt layout.** Find the container and the main checkout from this thread's starting
+   folder. The container contains `.wt` and `main/.git`. It is the better project root, since
+   the ledger and every worktree are inside it. Starting in `main/`, a folder under it, or a
+   worktree also works:
+
+   ```bash
+   if [ -e main/.git ]; then        # started in the container
+     container=$(pwd -P)
+     main=$container/main
+   else                             # main/, a folder under it, or a worktree
+     common=$(git rev-parse --path-format=absolute --git-common-dir)
+     main=$(dirname "$common")
+     container=$(dirname "$main")
+   fi
+   ```
+
+   From here on, `<container>` and `<main>` are those paths. If `git rev-parse` fails, stop and
+   say this folder isn't in the wt layout. If `<container>/.wt` is missing, stop as /wt:pr
+   does and offer `/wt:setup`.
+3. **The repo.** Read `wt.name` with `git config -f <container>/.wt wt.name`. Take
+   `<owner>/<repo>` from the ledger's `Repo:` line, or read it with `(cd <main> && gh repo view
+   --json nameWithOwner -q .nameWithOwner)`.
 4. **No other coordinator.** Each repo has one, titled `Coordinator: <name>`. Search with
    `t3_thread_search` for "Coordinator:", skipping archived threads. If another thread has the
-   role, link it and stop. Otherwise rename this thread with `t3_thread_update`.
+   role, link it and stop. Otherwise rename this thread with `t3_thread_update`, and write the
+   ledger's header (see The ledger) if it has none.
 
-This thread runs in `main/`, where the user's dev servers run. Read and `git fetch` there, but
-never switch branches, edit, or commit in it. Read worktrees by absolute path. You and the PR
-threads write in `<container>/.coordinator/`, outside every checkout. In a runtime mode
-narrower than auto, those writes ask the user first, so say so when you take the role.
+Never switch branches, edit, or commit in `<main>`, where the user's dev servers run, and read
+worktrees by absolute path. So that every command works from any starting folder, run git as
+`git -C <main>`, gh with `-R <owner>/<repo>`, and `wt` from `<main>` (`cd <main> && wt …`),
+since `wt` finds the repo from the current folder. You and the PR threads write in
+`<container>/.coordinator/`, outside every checkout. When this thread didn't start in the
+container, those writes are outside the project, and in a runtime mode narrower than auto they
+ask the user first, so say so when you take the role.
+
+A session started in the container doesn't load `<main>/CLAUDE.md` or
+`<main>/.claude/settings.json`. When you take the role there, read `<main>/CLAUDE.md`, and
+`<main>/AGENTS.md` if it exists, once. After a compaction or restart, read them again before
+planning, since Plan takes the base from CLAUDE.md.
 
 Check whether this session compacts early. Run `jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
-// empty' <file> 2>/dev/null` on `~/.claude/settings.json`, `main/.claude/settings.json`, and
-`main/.claude/settings.local.json`, any of which may not exist. If none prints a value, tell
-the user once, when you take the role, that this session compacts only near the model's full
-window, and point them at `/wt:setup` to set it and then restart this thread. Don't set it
-yourself, and don't stop over it.
+// empty' <file> 2>/dev/null` on `~/.claude/settings.json`, and on `.claude/settings.json` and
+`.claude/settings.local.json` in this thread's starting folder, any of which may not exist. If
+none prints a value, tell the user once, when you take the role, that this session compacts
+only near the model's full window, and point them at `/wt:setup` to set it and then restart
+this thread. Don't set it yourself, and don't stop over it.
 
 You act only when a message arrives: from the user, from a PR thread or helper session, or from
 a PR you watch. Nothing runs on a schedule. Other sessions may send work here with
@@ -71,18 +96,23 @@ a PR you watch. Nothing runs on a schedule. Other sessions may send work here wi
 
 The ledger is `<container>/.coordinator/ledger.md`. It is how the role survives compaction and
 restarts. You read it every turn, so it holds only current state. At the start of every turn,
-read it and refresh every row that has a PR with one call:
+read it, take `<container>`, `<main>` (`<container>/main`), and `<owner>/<repo>` from its
+header, and refresh every row that has a PR with one call:
 
 ```bash
-gh pr list --state open --author @me --limit 100 --json number,isDraft,headRefName,baseRefName
+gh pr list -R <owner>/<repo> --state open --author @me --limit 100 \
+  --json number,isDraft,headRefName,baseRefName
 ```
 
-Match the rows by PR number. For a row the list leaves out, use `gh pr view <n> --json
-state,isDraft,headRefName,baseRefName`, which is how merged and closed PRs show up. T3 doesn't
-wake you when a PR merges, so this refresh is where you find merges and closes (see Follow the
-PRs). When a PR's draft state doesn't match its row,
-run the ready check in Follow the PRs and set both from it. Write the ledger before ending any
-turn that changed something, and rewrite rows in place.
+Match the rows by PR number. For a row the list leaves out, use `gh pr view <n> -R
+<owner>/<repo> --json state,isDraft,headRefName,baseRefName`, which is how merged and closed
+PRs show up. T3 doesn't wake you when a PR merges, so this refresh is where you find merges and
+closes (see Follow the PRs). When a PR's draft state doesn't match its row, run the ready check
+in Follow the PRs and set both from it. Write the ledger before ending any turn that changed
+something, and rewrite rows in place.
+
+The ledger starts with two lines, `Repo: <owner>/<repo>` and `Container: <path>`, then these
+sections:
 
 - **Standing approvals.** What the user allowed without asking again, its scope (one PR, this
   batch, always), and the date.
@@ -170,8 +200,8 @@ answer. Session news and status go above it.
 - Review and merge items are only for `ready` PRs. A draft PR is status, so say it above the
   list ("P1 is a draft until its screenshots are in").
 - The user merges without telling you. Before listing a PR, check its live state with
-  `gh pr view`, or use the `gh pr list` result if you fetched it this turn. Handle one found
-  merged as Follow the PRs describes, and leave it out.
+  `gh pr view <n> -R <owner>/<repo>`, or use the `gh pr list` result if you fetched it this
+  turn. Handle one found merged as Follow the PRs describes, and leave it out.
 - List only actions: review, merge, answer, or check. A PR that can't merge yet is status, so
   say it above the list ("P2 isn't ready to merge until the fix lands").
 - When there's nothing to do, leave out the heading and list and end with the line "No next
@@ -187,15 +217,17 @@ answer. Session news and status go above it.
 
 ## 4. Plan
 
-Read each issue with its comments (`gh issue view <n> --comments`), since the scope often lives
-there. Look at the code it points to, enough to know which files and areas it will touch. For a
-large or vague request, start a `delegate_task` with `role: "research"` and `isolation:
-"shared"` to do the reading, and tell it to change nothing.
+Read each issue with its comments (`gh issue view <n> -R <owner>/<repo> --comments`), since
+the scope often lives there. Look at the code it points to under `<main>`, enough to know which
+files and areas it will touch. When `<main>` may be behind or on another branch, run `git -C
+<main> fetch origin` and read with `git -C <main> show origin/<base>:<path>`. For a large or
+vague request, start a `delegate_task` with `role: "research"` and `isolation: "shared"` to do
+the reading. Its brief names `<main>` as the folder to read and tells it to change nothing.
 
 Check the tracker before drawing boundaries. Search open issues, and the board named by
-`wt.project` in `.wt`, for issues that overlap the requested work and for older issues it would
-resolve. Show them in the plan as extra `Closes` or `Refs` lines, or as issues you suggest
-closing. Before proposing a new issue, check that none already covers it.
+`wt.project` in `<container>/.wt`, for issues that overlap the requested work and for older
+issues it would resolve. Show them in the plan as extra `Closes` or `Refs` lines, or as issues
+you suggest closing. Before proposing a new issue, check that none already covers it.
 
 Draw the PR boundaries yourself:
 
@@ -386,8 +418,9 @@ conflicts. PR threads never watch. Never poll. On a wake:
 T3 doesn't wake you when a PR merges. When the refresh at the start of a turn finds one, mark
 the row `merged`, call `unwatch_pull_request`, and unlink it with `unlink_pull_request` (or
 `unlink_pull_requests` with states merged and closed), so this thread lists only open PRs.
-Retarget each PR stacked on it with `gh pr edit <n> --base <branch>` onto the branch it merged
-into, unless GitHub already did, and send a fix round if that leaves a conflict.
+Retarget each PR stacked on it with `gh pr edit <n> -R <owner>/<repo> --base <branch>` onto
+the branch it merged into, unless GitHub already did, and send a fix round if that leaves a
+conflict.
 Then start any approved PR that was waiting on it, clear it from the depends-on of the rows
 that named it, and move its row to `archive.md`.
 
@@ -395,20 +428,22 @@ that named it, and move its row to `archive.md`.
 waiting on screenshots. Run this check after each of its thread's reports and on each wake for
 it, since nothing wakes you once the last condition holds. When the thread's final report is in,
 the screenshots pass, the description matches the head, the checks pass, and it has no
-conflicts, run `gh pr ready <n>`, mark the row `ready`, and add reviewing and merging it to the
-user's next steps, in the recommended merge order (see Status and merge order and Ending each
-reply). Above the list, say that you'll see a merge the next time anything wakes you, or when
-they tell you. A clean check-only reply counts as passing screenshots, with no table on the
-PR, and so does a normal request that ends with no rows once its thread has resolved it. A PR that touches no rendered code has no screenshots to wait on. If the repo runs no
-checks on drafts, mark it ready without them; a check that then fails sends a fix round as
-usual. If the repo doesn't support drafts, skip the draft commands and keep the rest.
+conflicts, run `gh pr ready <n> -R <owner>/<repo>`, mark the row `ready`, and add reviewing
+and merging it to the user's next steps, in the recommended merge order (see Status and merge
+order and Ending each reply). Above the list, say that you'll see a merge the next time
+anything wakes you, or when they tell you. A clean check-only reply counts as passing
+screenshots, with no table on the PR, and so does a normal request that ends with no rows once
+its thread has resolved it. A PR that touches no rendered code has no screenshots to wait on. If
+the repo runs no checks on drafts, mark it ready without them; a check that then fails sends a
+fix round as usual. If the repo doesn't support drafts, skip the draft commands and keep the
+rest.
 
 **Fix rounds** go to the PR's own thread, which already knows the issue, the diff, and the review
 findings, and works in the PR's worktree. Send with `t3_thread_send` and `mode: "queue"`, so a
 running turn is never interrupted. The send returns a task ID, and its finish wakes this thread
-like the first run. Mark the row `fixing`, and if the PR was ready, run `gh pr ready <n> --undo`
-in the same turn. While a row is `fixing`, note new wakes for it in the ledger and look at them
-again after the round's report. The message is self-contained:
+like the first run. Mark the row `fixing`, and if the PR was ready, run `gh pr ready <n> -R
+<owner>/<repo> --undo` in the same turn. While a row is `fixing`, note new wakes for it in the
+ledger and look at them again after the round's report. The message is self-contained:
 
 ```
 Fix round <n> for <PR URL>.
@@ -426,12 +461,13 @@ deleted, start a new one with `delegate_task` and `isolation: "shared"`. Its bri
 "Run the /wt:pr skill for one fix round only. Coordinated run for the <name> coordinator.",
 then gives the worktree path from the ledger to `cd` into and confirm with `git status -sb`, the
 container path, the PR base, and the fix-round message. If the worktree is gone too, recreate
-it first with `wt new <branch>`, which starts from the local `wt/<branch>` or the pushed branch.
+it first with `wt new <branch>` from `<main>`, which starts from the local `wt/<branch>` or the
+pushed branch.
 
 When only the description is stale and the PR thread is gone, edit it yourself: read the
-current body with `gh pr view --json body -q .body`, change only the affected bullets, keep the
-`### Screenshots` section and the `Closes`/`Refs` line as they are, and write it back with
-`gh pr edit --body`.
+current body with `gh pr view <n> -R <owner>/<repo> --json body -q .body`, change only the
+affected bullets, keep the `### Screenshots` section and the `Closes`/`Refs` line as they are,
+and write it back with `gh pr edit <n> -R <owner>/<repo> --body`.
 
 ## 10. Status and merge order
 
@@ -440,13 +476,14 @@ PR, link, status, and what each waits on, and offer `/pr-tracker` for a fuller p
 installed. Add merged and dropped PRs from `archive.md` only when the user asks about them.
 End with the user's next steps (see Ending each reply).
 
-The recommended merge order puts dependencies first, then whatever conflicts least. Run
-`git merge-tree --write-tree origin/<a> origin/<b>` on each pair of open sibling branches. A
-non-zero exit means they conflict, so name the files.
+The recommended merge order puts dependencies first, then whatever conflicts least. After
+`git -C <main> fetch origin`, run `git -C <main> merge-tree --write-tree origin/<a>
+origin/<b>` on each pair of open sibling branches. A non-zero exit means they conflict, so name
+the files.
 
 Merged and dropped PRs keep their worktrees. Ask before `wt rm`, batching them into one
-question. Find their paths by matching `git worktree list` against `archive.md` with `grep`,
-and after `wt rm`, append `removed <date>` to each row it removed. Or point the user at
+question. Find their paths by matching `git -C <main> worktree list` against `archive.md` with
+`grep`, and after `wt rm`, append `removed <date>` to each row it removed. Or point the user at
 `/wt:clean`.
 
 ## Stops
@@ -456,8 +493,8 @@ and after `wt rm`, append `removed <date>` to each row it removed. Or point the 
 - A fix round finds the worktree on the wrong branch or with changes it didn't make. Stop that
   PR and ask. Don't clean it up.
 - The ledger is missing or doesn't match the PRs on GitHub. First move any old Decisions
-  section and merged or dropped rows out as The ledger describes. Then rebuild it with open PRs
-  only, from `gh pr list --state open --author @me --limit 100 --json
-  number,title,url,isDraft,headRefName,baseRefName` and the open PR threads, with draft PRs as
-  `pr-open` and the rest as `ready`. Never rebuild `decisions.md`. Show the user what you
-  rebuilt, and continue once they confirm.
+  section and merged or dropped rows out as The ledger describes. Then rebuild it, starting
+  with its header, with open PRs only, from `gh pr list -R <owner>/<repo> --state open --author
+  @me --limit 100 --json number,title,url,isDraft,headRefName,baseRefName` and the open PR
+  threads, with draft PRs as `pr-open` and the rest as `ready`. Never rebuild `decisions.md`.
+  Show the user what you rebuilt, and continue once they confirm.
