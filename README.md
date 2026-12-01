@@ -125,15 +125,16 @@ every worktree sit inside it; a project rooted at `main/` works too. Sessions st
 container don't load `main/CLAUDE.md` or `main/.claude/` settings, so the skills read CLAUDE.md
 themselves. Keep one T3 project per repo. You bring the coordinator issues or a goal. It checks
 them against open issues, proposes how to split them into PRs and how much effort each needs,
-and waits for your approval. Then it starts a delegated T3 thread for each PR that runs
-`/wt:pr` in its own worktree. PR threads talk only to the coordinator. The coordinator answers
-what the approved plan already settles, asks you the rest, and runs the screenshot generator
-for them. It watches the PRs, sends a PR's own thread back to fix failing checks and conflicts,
-leaves review comments to you, and tells you when each PR is ready, with a merge order. It
-never merges. When a PR merges, it runs `wt gc` to remove the PR's worktree. Its current state
-lives in `<repo>/.coordinator/ledger.md`, which it reads every turn. Its decisions log and the
-rows of merged and dropped PRs go in `decisions.md` and `archive.md` next to it, so the ledger
-stays small.
+and waits for your approval. Then it starts a T3 thread for each PR, listed in the sidebar, that
+runs `/wt:pr` in its own worktree. PR threads talk only to the coordinator, by message. While
+they run, a scheduled check every 20 minutes catches one that stopped without reporting. The
+coordinator answers what the approved plan already settles, asks you the rest, and runs the
+screenshot generator for them. It watches the PRs, sends a PR's own thread back to fix failing
+checks and conflicts, leaves review comments to you, and tells you when each PR is ready, with a
+merge order. It never merges. When a PR merges, it runs `wt gc` to remove the PR's worktree. Its
+current state lives in `<repo>/.coordinator/ledger.md`, which it reads every turn. Its decisions
+log and the rows of merged and dropped PRs go in `decisions.md` and `archive.md` next to it, so
+the ledger stays small.
 
 The `setup` skill (`/wt:setup`) writes or updates `.wt`. It suggests a name and finds the
 repo's project board from the boards its recent issues are on. It also offers to make every
