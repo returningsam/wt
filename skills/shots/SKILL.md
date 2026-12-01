@@ -151,9 +151,8 @@ non-default inputs gets its own folders (`<sha7>-<input>/` and `<sha7>-<input>-n
 Each after run goes in a fresh `mktemp -d`.
 
 The cache holds only `runner/`, before sets, and noise baselines, in folders named by those
-patterns, so frame strips, every-frame or timing captures, and other evidence runs never go
-there. `wt gc` deletes a cache folder once it's more than 3 days old, unless its SHA is the head
-or merge base of an open PR, and leaves folders with other names alone.
+patterns. `wt gc` prunes the folders no open PR needs, and leaves folders with other names
+alone.
 
 ## 6. Diff and review
 

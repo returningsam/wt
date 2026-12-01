@@ -1,16 +1,18 @@
 #!/bin/zsh
-# Usage: wt gc [--dry-run] [--all]
+# Usage: wt gc [--dry-run] [--all] [--register]
 #
 # Removes the repo's merged worktrees and prunes its stale screenshot cache folders.
-# --all does it for every repo in the registry, --dry-run prints what it would do.
+# --all does it for every repo in the registry, --dry-run prints what it would do, and
+# --register only adds the current repo to the registry, silently.
 #
-# A worktree on wt/<branch> goes only when it's clean, no process has its cwd inside it, and
-# either wt/<branch> is an ancestor of the default branch (with at least one commit made on it)
-# or a merged PR for <branch> contains it. After a squash merge, <branch> in main/ goes too
-# when nothing has it checked out and the PR contains it.
-# A folder in ~/.cache/wt-shots/<wt.name>/ goes when it's over 3 days old and its <sha> prefix
-# is neither the head nor the merge base of an open PR. runner/ always stays.
-# Anything that needs gh is skipped when gh fails.
+# A worktree on wt/<branch> goes only when it's clean, no process has its cwd inside it, its
+# index and reflogs haven't changed in the last hour, at least one commit was made on
+# wt/<branch> (or its reflog is gone), and either wt/<branch> is an ancestor of the default
+# branch or a merged PR for <branch> from the same repo contains it. After such a squash merge,
+# <branch> in main/ goes too when nothing has it checked out and the PR contains it.
+# A folder in ~/.cache/wt-shots/<wt.name>/ goes when it's over 3 days old, its <sha> prefix is a
+# commit in this repo, and that commit is neither the head nor the merge base of an open PR.
+# runner/ always stays. Anything that needs gh is skipped when gh fails.
 #
 # The registry is ~/.local/state/wt/repos, one container path per line. wt new and wt gc add
 # the current repo to it. WT_STATE_DIR and WT_SHOTS_DIR override the two locations.
@@ -19,43 +21,62 @@
 set -uo pipefail
 zmodload zsh/datetime zsh/stat
 
+self=$0:A
+usage() { sed -n '2,/^$/s/^# \{0,1\}//p' $self }
 die() { print -u2 -- "wt gc: $1"; exit 1; }
 
-dry= all=
+dry= all= register_only=
 while (( $# )); do
   case $1 in
     -n|--dry-run) dry=1; shift ;;
     -a|--all) all=1; shift ;;
-    *) die "usage: wt gc [--dry-run] [--all]" ;;
+    --register) register_only=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) die "unknown option $1" ;;
+    *) die "usage: wt gc [--dry-run] [--all] [--register]" ;;
   esac
 done
 
 state=${WT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}
 registry=$state/repos
 shots=${WT_SHOTS_DIR:-$HOME/.cache/wt-shots}
-libexec=${0:A:h}
+libexec=${self:h}
 lsof=${commands[lsof]:-/usr/sbin/lsof}
 grace=$(( 3 * 86400 ))
+active=3600
+pr_limit=1000
 failed=0
-export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
+export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0
 # In a partial clone, looking up a missing commit would fetch from the promisor remote, one at a time.
 export GIT_NO_LAZY_FETCH=1
-
-errf=$(mktemp "${TMPDIR:-/tmp}/wt-gc.XXXXXX") || die "mktemp failed"
-trap 'rm -f $errf' EXIT
-
-register() {
-  mkdir -p $state 2>/dev/null || return
-  [[ -f $registry ]] && grep -Fxq -- $1 $registry && return
-  print -r -- $1 >> $registry
-}
 
 current=
 if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
    [[ -f ${common:h:h}/.wt ]]; then
   current=${common:h:h}
-  register $current
+elif [[ -f $PWD/.wt && -d $PWD/main ]]; then
+  current=${PWD:A}
 fi
+
+if [[ -n $current && -z $dry ]]; then
+  if mkdir -p $state 2>/dev/null && ! grep -Fxqs -- $current $registry; then
+    print -r -- $current >> $registry 2>/dev/null
+  fi
+fi
+[[ -n $register_only ]] && exit 0
+
+errf=$(mktemp "${TMPDIR:-/tmp}/wt-gc.XXXXXX") || die "mktemp failed"
+trap 'rm -f $errf' EXIT
+
+# True when any of the files changed in the last hour.
+recent() {
+  local f
+  local -A st
+  for f; do
+    zstat -H st $f 2>/dev/null && (( EPOCHSECONDS - st[mtime] < active )) && return 0
+  done
+  return 1
+}
 
 gc_repo() {
   local container=$1 root=$1/main name
@@ -64,7 +85,8 @@ gc_repo() {
   g() { git -C $root "$@" }
 
   g rev-parse -q --git-dir >/dev/null 2>&1 || { say "skipped: no git checkout at $root"; return }
-  g fetch -q --prune origin 2>/dev/null || say "git fetch failed, checking against local refs"
+  g fetch -q --prune --no-write-fetch-head origin 2>/dev/null ||
+    say "git fetch failed, checking against local refs"
   local default=$(g symbolic-ref -q --short refs/remotes/origin/HEAD || print main)
 
   # gh would pick an upstream remote over origin, but every check here is against origin.
@@ -81,31 +103,31 @@ gc_repo() {
     say "gh failed ($(head -1 $errf)): skipping squash-merge checks and the screenshot cache"
     return 1
   }
-  # Makes a PR head commit available locally, fetching the PR's ref when it isn't.
   have_commit() {
     g cat-file -e "$2^{commit}" 2>/dev/null && return
-    g fetch -q origin refs/pull/$1/head 2>/dev/null
+    g fetch -q --no-write-fetch-head origin refs/pull/$1/head 2>/dev/null
     g cat-file -e "$2^{commit}" 2>/dev/null
   }
 
-  local dir wtb flags branch why oid n line reflog gh_out
-  local -a force users
+  local dir real wtb flags branch why oid n line reflog gh_out checked_out cross
+  local -a mode users
+  local -i used anc
   while IFS=$'\t' read -r -u3 dir wtb flags; do
     [[ $dir == $root || $wtb != refs/heads/wt/* || $dir == *shots-runner ]] && continue
     [[ $flags == *prunable* ]] && continue
     wtb=${wtb#refs/heads/}
     branch=${wtb#wt/}
-    if [[ $flags == *locked* ]]; then say "skipped ${dir:t}: locked"; continue; fi
+    if [[ $flags == *locked* ]]; then say "skipped ${dir:t} ($wtb): locked"; continue; fi
 
-    why= oid= n= force=()
+    why= oid= n= mode=()
     # A worktree nobody has committed in yet also sits on the default branch's history.
     reflog=$'\n'$(g reflog show --format=%gs refs/heads/$wtb -- 2>/dev/null)
-    if g merge-base --is-ancestor $wtb $default 2>/dev/null &&
-       [[ $reflog == $'\n' || $reflog == *$'\n'commit* ]]; then
-      why="merged into $default"
-    fi
+    used=0 anc=0
+    [[ $reflog == $'\n' || $reflog == *$'\n'commit* ]] && used=1
+    g merge-base --is-ancestor refs/heads/$wtb $default 2>/dev/null && anc=1
+    (( used && anc )) && why="merged into $default"
 
-    if ! line=$(git -C $dir status --porcelain 2>/dev/null); then
+    if ! line=$(git -C $dir status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null); then
       [[ -n $why ]] && say "skipped ${dir:t} ($wtb): $why, but git status failed"
       continue
     elif [[ -n $line ]]; then
@@ -113,28 +135,41 @@ gc_repo() {
       continue
     fi
 
-    if [[ -z $why ]]; then
+    if [[ -z $why ]] && (( used && ! anc )); then
       ghq pr list --head $branch --state merged --limit 100 \
-        --json number,headRefOid --jq '.[] | "\(.number) \(.headRefOid)"' || continue
+        --json number,headRefOid,isCrossRepository \
+        --jq '.[] | "\(.number) \(.headRefOid) \(.isCrossRepository)"' || continue
       for line in ${(f)gh_out}; do
-        n=${line%% *} oid=${line#* }
+        n=${line%% *} line=${line#* } oid=${line%% *} cross=${line#* }
+        [[ $cross == false ]] || continue
         if ! have_commit $n $oid; then
           say "skipped ${dir:t} ($wtb): PR #$n's head ${oid[1,7]} isn't available locally"
           continue
         fi
-        if g merge-base --is-ancestor $wtb $oid; then
-          why="PR #$n merged" force=(--force)
+        if g merge-base --is-ancestor refs/heads/$wtb $oid; then
+          why="PR #$n merged" mode=(--merged)
           break
         fi
       done
-      [[ -n $why ]] || continue
     fi
+    [[ -n $why ]] || continue
 
-    if ! users=(${(f)"$($lsof -a -d cwd -Fcn 2>/dev/null)"}) || (( ! $#users )); then
-      say "skipped ${dir:t} ($wtb): lsof failed, so it can't tell whether anything runs there"
+    real=${dir:A}
+    if [[ $real == *[^\ -~]* || $real == *\\* ]]; then
+      say "skipped ${dir:t} ($wtb): $why, but its path has characters lsof can't be matched against"
       continue
     fi
-    users=(${(f)"$(print -rl -- $users | awk -v d=${dir:A} '
+    if recent $(git -C $dir rev-parse --path-format=absolute --git-path index --git-path logs/HEAD 2>/dev/null) \
+         $(g rev-parse --path-format=absolute --git-path logs/refs/heads/$wtb 2>/dev/null); then
+      say "skipped ${dir:t} ($wtb): $why, but active in the last hour"
+      continue
+    fi
+    if ! users=(${(f)"$($lsof -a -d cwd -Fcn 2>/dev/null)"}) || (( ! $#users )); then
+      say "skipped ${dir:t} ($wtb): $why, but lsof failed, so it can't tell whether anything runs there"
+      continue
+    fi
+    users=(${(f)"$(print -rl -- $users | D=$real awk '
+      BEGIN { d = ENVIRON["D"] }
       /^c/ { c = substr($0, 2) }
       /^n/ { p = substr($0, 2); if (p == d || index(p, d "/") == 1) print c }' | sort -u)"})
     if (( $#users )); then
@@ -144,7 +179,7 @@ gc_repo() {
 
     if [[ -n $dry ]]; then
       say "would remove ${dir:t} ($wtb, $why)"
-    elif line=$($libexec/rm $force $dir 2>&1); then
+    elif line=$($libexec/rm $mode $dir 2>&1); then
       say "removed ${dir:t} ($wtb, $why)"
     else
       say "failed to remove ${dir:t}: ${line#wt rm: }"
@@ -153,10 +188,11 @@ gc_repo() {
     fi
 
     # wt rm keeps <branch> after a squash merge, since the default branch doesn't contain it.
-    [[ -n $force ]] && g show-ref -q --verify refs/heads/$branch || continue
-    if line=$(g worktree list --porcelain | grep -Fx -B2 "branch refs/heads/$branch" | sed -n 's/^worktree //p'); [[ -n $line ]]; then
-      say "kept branch $branch: checked out in $line"
-    elif g merge-base --is-ancestor $branch $oid; then
+    [[ -n $mode ]] && g show-ref -q --verify refs/heads/$branch || continue
+    checked_out=$(g worktree list --porcelain | grep -Fx -B2 "branch refs/heads/$branch" | sed -n 's/^worktree //p' || true)
+    if [[ -n $checked_out ]]; then
+      say "kept branch $branch: checked out in $checked_out"
+    elif g merge-base --is-ancestor refs/heads/$branch $oid; then
       if [[ -n $dry ]]; then
         say "would delete branch $branch (in PR #$n)"
       elif g branch -q -D $branch; then
@@ -174,13 +210,18 @@ gc_repo() {
 
   local cache=$shots/$name
   [[ -d $cache ]] || return
-  ghq pr list --state open --limit 1000 \
+  ghq pr list --state open --limit $pr_limit \
     --json number,headRefOid,baseRefName --jq '.[] | "\(.number) \(.headRefOid) \(.baseRefName)"' || return
+  local -a prs=(${(f)gh_out})
+  if (( $#prs >= pr_limit )); then
+    say "skipped the screenshot cache: $pr_limit or more open PRs"
+    return
+  fi
 
   local -a keep odd
   local base mb sha folder
   local -A st
-  for line in ${(f)gh_out}; do
+  for line in $prs; do
     n=${line%% *} line=${line#* } oid=${line%% *} base=${line#* }
     if ! have_commit $n $oid || ! mb=$(g merge-base origin/$base $oid 2>/dev/null); then
       say "skipped the screenshot cache: no merge base for PR #$n"
@@ -199,6 +240,7 @@ gc_repo() {
     zstat -H st $folder 2>/dev/null || continue
     (( EPOCHSECONDS - st[mtime] > grace )) || continue
     (( ${keep[(I)$sha*]} )) && continue
+    g cat-file -e "$sha^{commit}" 2>/dev/null || continue
     if [[ -n $dry ]]; then
       say "would prune shots cache ${folder:t}"
     elif rm -rf -- $folder; then

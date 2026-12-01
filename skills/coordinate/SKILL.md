@@ -352,9 +352,11 @@ the row `merged`, call `unwatch_pull_request`, and unlink it with `unlink_pull_r
 `unlink_pull_requests` with states merged and closed), so this thread lists only open PRs.
 Retarget each PR stacked on it with `gh pr edit <n> --base <branch>` onto the branch it merged
 into, unless GitHub already did, and send a fix round if that leaves a conflict.
-Then start any approved PR that was waiting on it. Run `wt gc` from `main/` to remove the merged
-worktree, and log what it removed. When it skips the PR's worktree (uncommitted changes, a
-process running in it), say so above the next steps.
+Then start any approved PR that was waiting on it. Run `wt gc` from `main/`, which removes every
+merged worktree in the repo, and log what it removed. When it skips the PR's worktree for
+uncommitted changes, tell the user in your next message to them. One it skips as in use or
+active in the last hour needs no follow-up, since the next merge's run or the daily run removes
+it.
 
 **The ready check.** A PR stays a draft while its thread is building it, in a fix round, or
 waiting on screenshots. Run this check after each of its thread's reports and on each wake for

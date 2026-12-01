@@ -9,7 +9,7 @@ description: >
 
 Clean up worktrees in the current repo. Gather facts, classify, remove merged work, ask
 about the rest, then remove what the user picks. `wt gc` decides what counts as merged and
-removes it, so this skill and the daily `wt gc` run never disagree.
+removes it.
 
 **Authorization:** invoking this skill authorizes `git fetch --prune`, `git worktree prune`,
 `wt gc` (which removes merged worktrees and stale screenshot cache folders without asking), and
@@ -30,13 +30,23 @@ default=$(git -C <root> symbolic-ref -q --short refs/remotes/origin/HEAD || echo
 
 Report what `worktree prune` removed; those were entries whose directory was already gone.
 
-Then run `wt gc --dry-run` from the repo. Each `would remove <dir> (<branch>, <reason>)` line is
-a merged worktree. A `skipped <dir> (<branch>): <reason>` line is one gc won't touch yet: merged
-but dirty or in use, or a merged PR whose head isn't available locally. A line saying gh failed
-means gc couldn't check squash merges, so say so in the report.
+Then run `wt gc --dry-run` from `<root>`. It prints nothing about worktrees that haven't
+merged. Its lines are:
 
-Skip the main checkout and the worktree this session is running in. For every other
-worktree, collect:
+- `<wt.name>: would remove <dir name> (wt/<branch>, <reason>)`: a merged worktree. The reason
+  is `merged into <default>` or `PR #<n> merged`.
+- `<wt.name>: skipped <dir name> (wt/<branch>): <reason>`: a worktree gc won't remove. The
+  reason is that it's locked, that a merged PR's head isn't available locally, or a merge reason
+  followed by what blocked it: uncommitted changes, `git status` failed, a path lsof can't be
+  matched against, active in the last hour, lsof failed, or in use by a named process.
+- `would delete branch <branch>` or `kept branch <branch>`: what happens to `<branch>` in
+  `main/` after a squash merge.
+- `would prune shots cache <folder>`: a stale screenshot cache folder.
+- A line saying gh failed or wasn't found means gc couldn't check squash merges, so say so in
+  the report.
+
+Skip the main checkout, the worktree this session is running in, and every worktree gc would
+remove. For every other worktree, collect:
 
 - **Branch.** From the `branch` line. Detached or not under `wt/` is a legacy or foreign
   worktree (often under `.claude/worktrees/`); `wt rm` won't take it, see Remove.
@@ -52,23 +62,22 @@ worktree, collect:
 
 ## 2. Classify
 
-**Merged (remove without asking):** every worktree `wt gc --dry-run` would remove. gc counts
-a worktree as merged when it's clean, no process has its working directory inside it, and
-either `wt/<branch>` is an ancestor of `$default` with at least one commit made on it, or a
-merged PR's `headRefOid` contains `wt/<branch>`.
+**Merged (remove without asking):** every worktree `wt gc --dry-run` would remove. The header
+of gc's script (`libexec/gc` in the plugin) lists its rules.
 
 **Safe to remove:** clean, no unique commits, but no merge found (pushed without a merged
 PR, or never used).
 
 **Needs a decision:**
 
+- Every worktree gc skipped, with gc's reason.
 - Dirty in any way. List the changed paths.
-- Merged, but gc skipped it because a process is running in it. Name the process.
 - Unique commits with no PR, or a PR that's `CLOSED` without merging. List the commits.
 - PR `MERGED` but the worktree has commits after `headRefOid`.
 
 **Keep:** PR `OPEN`, or activity within the last 3 days and no PR. Show these so the user
-sees the whole picture, but don't offer them for removal unless asked.
+sees the whole picture, but don't offer them for removal unless asked. A worktree that fits
+both Safe to remove and Keep, such as a fresh one used in the last 3 days, goes in Keep.
 
 ## 3. Ask
 
@@ -85,20 +94,22 @@ list them" instead of one option per worktree.
 
 ## 4. Remove
 
-Remove the merged bucket with `wt gc`. It checks each worktree again before removing it, runs
-`wt rm --force` only for a verified squash merge, deletes `<branch>` in `main/` after one when
-the PR contains it, and prunes the repo's stale screenshot cache folders. Report its lines.
+Remove the merged bucket by running `wt gc` from `<root>`. It checks each worktree again before
+removing it, uses `wt rm --merged` for a squash merge, deletes `<branch>` in `main/` after one
+when the PR contains it, and prunes the repo's stale screenshot cache folders. Report its lines.
 
 For each selected `wt/` worktree:
 
 ```bash
-wt rm <branch>            # clean, no unique commits
-wt rm --force <branch>    # merged by a PR but in use, or the user chose to drop the work
+wt rm <branch>            # clean, no unique commits, or gc's reason starts "merged into"
+wt rm --merged <branch>   # gc's reason starts "PR #<n> merged"
+wt rm --force <branch>    # the user chose to drop the work
 ```
 
-Use `--force` only for a worktree gc found merged by a PR but skipped as in use, or for a
-needs-a-decision worktree the user selected knowing what it drops. If `wt rm` refuses anything
-else, report its message and move on; don't retry with `--force`.
+`--merged` skips only the check for commits that exist nowhere else, so `wt rm` still refuses a
+dirty tree. Use `--force` only for a needs-a-decision worktree the user selected knowing what it
+drops. If `wt rm` refuses anything else, report its message and move on; don't retry with
+`--force`.
 
 For a legacy or foreign worktree, use `git -C <root> worktree remove <dir>` (add `--force`
 under the same rule), then delete its branch with `git branch -d`, never `-D` unless the

@@ -69,10 +69,6 @@ else
   g branch -q --track $branch $wtb
 fi
 
-# The registry wt gc --all walks.
-state=${WT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}
-if mkdir -p $state 2>/dev/null && ! grep -Fxqs -- $container $state/repos; then
-  print -r -- $container >> $state/repos 2>/dev/null || true
-fi
+${0:A:h}/gc --register || true
 
 print -r -- $dir
