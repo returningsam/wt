@@ -53,10 +53,13 @@ message with your key from the brief (P3 here) and its kind, then the content:
   coordinator sends `Send your report.` Make it your final message of the turn too.
 
 The coordinator's reply arrives as a new message in this thread, starting with `Answer:`,
-`Screenshots reply:`, `Feedback, no screenshot run:`, or `Fix round <n>`. If a send fails, put
-the message in your final message of the turn instead, where the coordinator's liveness check
-reads it. If an answer to an `AskUserQuestion` says the real answer will follow as a message,
-end your turn and wait for it.
+`Screenshots reply:`, `Feedback, no screenshot run:`, or `Fix round <n>`. A message that starts
+with `Coordinator moved: <thread ID>` means a new coordinator took over. Send every later
+message to that thread ID, and carry on with what you were doing. If you were waiting for an
+answer, keep waiting, and resend nothing you already sent. If a send fails, put the message in
+your final message of the turn instead, where the coordinator's liveness check reads it. If an
+answer to an `AskUserQuestion` says the real answer will follow as a message, end your turn and
+wait for it.
 
 A brief that says "for one fix round only" skips sections 1 to 8. Confirm the branch with `git
 status -sb`, run the Fix rounds steps below on the fix-round message in the brief, and end with

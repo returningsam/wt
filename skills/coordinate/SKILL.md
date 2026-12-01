@@ -35,7 +35,9 @@ branching, or approach. You never edit code yourself.
 - recreating a PR's worktree with `wt new` when a fix round needs it and it's gone;
 - running `wt gc` once a PR merges, which removes merged worktrees, their branches, and stale
   screenshot cache folders;
-- writing files in `<container>/.coordinator/`.
+- taking over from a retired coordinator thread as Taking over describes, including sending
+  each live PR thread the `Coordinator moved:` message;
+- writing and deleting files in `<container>/.coordinator/`.
 
 Everything on the "Ask first" list needs the user's yes. Never edit code, merge, force-push,
 rewrite a `wt/` branch, write in `<main>`, publish a release, or comment or review on GitHub.
@@ -46,7 +48,10 @@ Check these in order, and stop with the reason at the first one that fails:
 
 1. **T3.** `t3_thread_launch` is what starts PR threads. Outside T3, don't fall back to the
    Agent tool or a Workflow.
-2. **The wt layout.** Find the container and the main checkout from this thread's starting
+2. **Not retired.** If this thread's title, from its `t3_thread_list` row, starts with
+   `Coordinator (retired)`, it handed the role on. Forward the message as
+   /wt:coordinate-handoff's Forward section says, and do nothing here.
+3. **The wt layout.** Find the container and the main checkout from this thread's starting
    folder. The container contains `.wt` and `main/.git`. It is the better project root, since
    the ledger and every worktree are inside it. Starting in `main/`, a folder under it, or a
    worktree also works:
@@ -65,13 +70,38 @@ Check these in order, and stop with the reason at the first one that fails:
    From here on, `<container>` and `<main>` are those paths. If `git rev-parse` fails, stop and
    say this folder isn't in the wt layout. If `<container>/.wt` is missing, stop as /wt:pr
    does and offer `/wt:setup`.
-3. **The repo.** Read `wt.name` with `git config -f <container>/.wt wt.name`. Take
+4. **The repo.** Read `wt.name` with `git config -f <container>/.wt wt.name`. Take
    `<owner>/<repo>` from the ledger's `Repo:` line, or read it with `(cd <main> && gh repo view
    --json nameWithOwner -q .nameWithOwner)`.
-4. **No other coordinator.** Each repo has one, titled `Coordinator: <name>`. Search with
-   `t3_thread_search` for "Coordinator:", skipping archived threads. If another thread has the
-   role, link it and stop. Otherwise rename this thread with `t3_thread_update`, and write the
-   ledger's header (see The ledger) if it has none.
+5. **No other coordinator.** Each repo has one, titled `Coordinator: <name>`. Search with
+   `t3_thread_search` for "Coordinator:", skipping archived threads and any titled
+   `Coordinator (retired): <name>`. If another thread has the role, link it and stop. Otherwise
+   rename this thread with `t3_thread_update`, write the ledger's header (see The ledger) if it
+   has none, and set its `Coordinator thread:` line to this thread's ID.
+
+**Taking over.** When the first message says to take over from a thread link, that thread's
+title starts with `Coordinator (retired)`, and `<container>/.coordinator/handoff.md` exists, the
+retired thread handed you the role with /wt:coordinate-handoff. After the checks:
+
+1. Read `handoff.md`, then the ledger. If an older version of this skill wrote the ledger,
+   convert it to the format in The ledger: a row with a task ID takes its thread ID from
+   `handoff.md`, and a row owes a report when its status is `running` or `fixing` or the note
+   says so. Then run the turn-start routine, and tell the user which wt version you run, from
+   `handoff.md`.
+2. Link each open PR to this thread with `link_pull_requests` and watch it with
+   `watch_pull_request`. Wakes during the handoff were lost, so run the ready check for each
+   and act on a failing check or a conflict as Follow the PRs says. Start the scheduled check
+   if any row owes a report (see The scheduled check).
+3. Send every row with a live PR thread, including `delegate_task` children of an older
+   version, `Coordinator moved: <this thread's ID>`, then the line "Send questions, status,
+   screenshots, and reports to <this thread's ID> with `t3_thread_send`, never
+   `AskUserQuestion`."
+4. Copy the note's detail for each open question into Waiting on the user. Log the takeover in
+   `decisions.md` and delete `handoff.md`, so a restart doesn't repeat these steps.
+5. Ask the user each question in Waiting on the user once, in one `AskUserQuestion`.
+
+A message that starts with `Forwarded from <link>` comes from the retired thread. Handle the
+rest as if it had arrived here, from the user when the prefix says `(the user)`.
 
 Never switch branches, edit, or commit in `<main>`, where the user's dev servers run, and read
 worktrees by absolute path. So that every command works from any starting folder, run git as
@@ -118,8 +148,9 @@ closes (see Follow the PRs). When a PR's draft state doesn't match its row, run 
 in Follow the PRs and set both from it. Write the ledger before ending any turn that changed
 something, and rewrite rows in place.
 
-The ledger starts with two lines, `Repo: <owner>/<repo>` and `Container: <path>`, and a third,
-`Liveness check: <scheduled task ID>, last run <time>`, while one exists. Then come these
+The ledger starts with three lines, `Repo: <owner>/<repo>`, `Container: <path>`, and
+`Coordinator thread: <this thread's ID>`, and a fourth, `Liveness check: <scheduled task ID>,
+last run <time>`, while one exists. Then come these
 sections:
 
 - **Standing approvals.** What the user allowed without asking again, its scope (one PR, this
@@ -345,7 +376,8 @@ name it by its link. Each message's first line says who it's from and what it is
 - From a PR thread: `P3 question:`, `P3 status:`, `P3 screenshots: <request path>`, or
   `P3 report:`, then the content.
 - To a PR thread: `Answer:`, `Screenshots reply: <reply path>`, `Feedback, no screenshot run:`,
-  `Fix round <n> for <PR URL>.`, or `Send your report.`
+  `Fix round <n> for <PR URL>.`, `Send your report.`, or `Coordinator moved: <thread ID>`
+  (see Taking over).
 
 A PR thread ends its turn after a question or a screenshots message and waits for your reply,
 which reaches it as a new message. Sending `Answer:` or `Screenshots reply:` puts the row back
@@ -371,7 +403,9 @@ the scheduled check with `delete_scheduled_task` and remove its ledger line.
 **The liveness check.** A crashed PR thread may send nothing, so at the start of every turn,
 read each PR thread that owes you a report with `t3_thread_read` and `limit: 1`. Skip a row that
 is `asking` with a question open to the user, has a screenshot request `held` or `sent`, or
-whose question or screenshots message arrived this turn.
+whose question or screenshots message arrived this turn. A `delegate_task` child that an older
+version started may be listed under a retired coordinator thread. Check it by its thread ID like
+any other.
 
 - Missing or archived, or the read errors: clear its report owed and mark the row `asking`.
   Offer the user a resend, or a replacement thread as Fix rounds describes when its PR is open.
