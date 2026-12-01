@@ -122,8 +122,9 @@ description edit. End with the same report line.
 
 ## 1. Resolve the issue, then claim it
 
-If this session starts in the wt container rather than a checkout (the folder has `.wt` and
-`main/`), `cd main` first, since the commands up to and including `wt new` need a checkout.
+If this session starts in the wt container rather than a checkout (the folder contains `.wt`
+and `main/.git`), `cd main` first, since the commands up to and including `wt new` need a
+checkout.
 
 Argument is a description of the change or an issue URL / `#123` / number. For an issue read the
 comments too (`gh issue view <n> --comments`) — the scope often lives there, not in the body.

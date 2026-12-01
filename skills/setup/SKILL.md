@@ -84,16 +84,26 @@ Report the path and contents in two lines.
 
 ## 4. T3 Code project
 
-The repo's T3 project is rooted at the container or at `main/`. Find it:
+The repo's T3 project is rooted at the container or at `main/`. Find it by resolving each
+live project's root and comparing it with both:
 
 ```bash
-sqlite3 ~/.t3/userdata/state.sqlite \
-  "select project_id, workspace_root, title from projection_projects where workspace_root in ('$container', '$root') and deleted_at is null;"
+sqlite3 -separator $'\t' ~/.t3/userdata/state.sqlite \
+  "select project_id, workspace_root, title from projection_projects where deleted_at is null;" |
+while IFS=$'\t' read -r id r title; do
+  real=$(cd "$r" 2>/dev/null && pwd -P) || continue
+  if [ "$real" = "$container" ] || [ "$real" = "$root" ]; then
+    printf '%s\t%s\t%s\n' "$id" "$real" "$title"
+  fi
+done
 ```
 
-Set `$target`, the folder the next section writes to, to the project's `workspace_root`. With
-no project, use `$container`. If both folders have one, ask the user which one they run the
-coordinator in.
+Set `$target`, the folder the next section writes to, to `$container` or `$root`, whichever
+matched. With no project, or if `sqlite3` or the database is missing or the query errors, use
+`$container`. If both folders have a project, recommend archiving the one at `main/`, because a
+repo should have one T3 project, at the container. Two projects break the one screenshot
+generator per repo, since `t3_thread_search` searches only the current project. Ask the user
+which one they run the coordinator in, and use that one.
 
 T3 Code saves a project's title when the project is added, so an existing project keeps its
 old title (often `main`). If its title differs from `name`, offer to rename it. On yes, run
@@ -102,19 +112,24 @@ user to rename it in the project's settings. Never write to `state.sqlite` direc
 
 ## 5. Earlier compaction in the project folder
 
-Check whether any settings layer already sets the compaction window:
+Check whether any settings layer already sets the compaction window. Older versions of this
+skill wrote it in `main/`, so check both folders:
 
 ```bash
-for f in ~/.claude/settings.json "$target/.claude/settings.json" "$target/.claude/settings.local.json"; do
+target=${target:-$container}
+for f in ~/.claude/settings.json \
+  "$container/.claude/settings.json" "$container/.claude/settings.local.json" \
+  "$root/.claude/settings.json" "$root/.claude/settings.local.json"; do
   jq -r --arg f "$f" '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty | "\($f): \(.)"' "$f" 2>/dev/null
 done
 ```
 
-If one does, report its value and skip this section, since the user chose it. When `$target`
-is inside a git repo (`git -C "$target" rev-parse` succeeds), also check that git ignores the
-file with `git -C "$target" check-ignore -q .claude/settings.local.json`. The container usually
-isn't in one. If git doesn't ignore it, tell the user to add `.claude/settings.local.json` to
-the repo's `.gitignore` or their global one and run `/wt:setup` again, and skip the offer.
+If one does, report the file and its value and skip this section, since the user chose it.
+When `$target` is inside a git repo (`git -C "$target" rev-parse` succeeds), also check that
+git ignores the file with `git -C "$target" check-ignore -q .claude/settings.local.json`. The
+container usually isn't in one. If git doesn't ignore it, tell the user to add
+`.claude/settings.local.json` to the repo's `.gitignore` or their global one and run
+`/wt:setup` again, and skip the offer.
 
 Otherwise, offer to set it to `200k`, and recommend yes. Every Claude Code session started in
 `$target` then compacts at about 200k tokens instead of the model's full window. That includes

@@ -41,26 +41,45 @@ Check these in order, and stop with the reason at the first one that fails:
 
 1. **T3.** `delegate_task` is what starts PR threads. Outside T3, don't fall back to the Agent
    tool or a Workflow.
-2. **The wt layout.** This thread's starting folder is either the wt container, which has
-   `.wt` and a git checkout at `main/`, or the main checkout, whose parent has `.wt`. The
-   container is the better project root, since the ledger and every worktree are inside it.
-   From here on, `<container>` is the container and `<main>` is the main checkout. If the
-   folder is a checkout in the layout with no `.wt` yet, stop as /wt:pr does and offer
-   `/wt:setup`. If it's neither, stop.
+2. **The wt layout.** Find the container and the main checkout from this thread's starting
+   folder. The container contains `.wt` and `main/.git`. It is the better project root, since
+   the ledger and every worktree are inside it. Starting in `main/`, a folder under it, or a
+   worktree also works:
+
+   ```bash
+   if [ -e main/.git ]; then        # started in the container
+     container=$(pwd -P)
+     main=$container/main
+   else                             # main/, a folder under it, or a worktree
+     common=$(git rev-parse --path-format=absolute --git-common-dir)
+     main=$(dirname "$common")
+     container=$(dirname "$main")
+   fi
+   ```
+
+   From here on, `<container>` and `<main>` are those paths. If `git rev-parse` fails, stop and
+   say this folder isn't in the wt layout. If `<container>/.wt` is missing, stop as /wt:pr
+   does and offer `/wt:setup`.
 3. **The repo.** Read `wt.name` with `git config -f <container>/.wt wt.name`. Take
-   `<owner>/<repo>` from the ledger's header, or read it with `(cd <main> && gh repo view
-   --json nameWithOwner -q .nameWithOwner)` and write it there.
+   `<owner>/<repo>` from the ledger's `Repo:` line, or read it with `(cd <main> && gh repo view
+   --json nameWithOwner -q .nameWithOwner)`.
 4. **No other coordinator.** Each repo has one, titled `Coordinator: <name>`. Search with
    `t3_thread_search` for "Coordinator:", skipping archived threads. If another thread has the
-   role, link it and stop. Otherwise rename this thread with `t3_thread_update`.
+   role, link it and stop. Otherwise rename this thread with `t3_thread_update`, and write the
+   ledger's header (see The ledger) if it has none.
 
-This thread runs in `<container>` or `<main>`. Never switch branches, edit, or commit in
-`<main>`, where the user's dev servers run, and read worktrees by absolute path. So that every
-command works from either folder, run git as `git -C <main>`, gh with `-R <owner>/<repo>`, and
-`wt` from `<main>` (`cd <main> && wt …`), since `wt` finds the repo from the current folder.
-You and the PR threads write in `<container>/.coordinator/`, outside every checkout. When this
-thread runs in `<main>`, those writes are outside the project, and in a runtime mode narrower
-than auto they ask the user first, so say so when you take the role.
+Never switch branches, edit, or commit in `<main>`, where the user's dev servers run, and read
+worktrees by absolute path. So that every command works from any starting folder, run git as
+`git -C <main>`, gh with `-R <owner>/<repo>`, and `wt` from `<main>` (`cd <main> && wt …`),
+since `wt` finds the repo from the current folder. You and the PR threads write in
+`<container>/.coordinator/`, outside every checkout. When this thread didn't start in the
+container, those writes are outside the project, and in a runtime mode narrower than auto they
+ask the user first, so say so when you take the role.
+
+A session started in the container doesn't load `<main>/CLAUDE.md` or
+`<main>/.claude/settings.json`. When you take the role there, read `<main>/CLAUDE.md`, and
+`<main>/AGENTS.md` if it exists, once. After a compaction or restart, read them again before
+planning, since Plan takes the base from CLAUDE.md.
 
 Check whether this session compacts early. Run `jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
 // empty' <file> 2>/dev/null` on `~/.claude/settings.json`, and on `.claude/settings.json` and
@@ -77,7 +96,8 @@ a PR you watch. Nothing runs on a schedule. Other sessions may send work here wi
 
 The ledger is `<container>/.coordinator/ledger.md`. It is how the role survives compaction and
 restarts. You read it every turn, so it holds only current state. At the start of every turn,
-read it and refresh every row that has a PR with one call:
+read it, take `<container>`, `<main>` (`<container>/main`), and `<owner>/<repo>` from its
+header, and refresh every row that has a PR with one call:
 
 ```bash
 gh pr list -R <owner>/<repo> --state open --author @me --limit 100 \
@@ -91,7 +111,8 @@ closes (see Follow the PRs). When a PR's draft state doesn't match its row, run 
 in Follow the PRs and set both from it. Write the ledger before ending any turn that changed
 something, and rewrite rows in place.
 
-It starts with a header naming the repo as `<owner>/<repo>`, then these sections:
+The ledger starts with two lines, `Repo: <owner>/<repo>` and `Container: <path>`, then these
+sections:
 
 - **Standing approvals.** What the user allowed without asking again, its scope (one PR, this
   batch, always), and the date.
@@ -197,9 +218,11 @@ answer. Session news and status go above it.
 ## 4. Plan
 
 Read each issue with its comments (`gh issue view <n> -R <owner>/<repo> --comments`), since
-the scope often lives there. Look at the code it points to, enough to know which files and
-areas it will touch. For a large or vague request, start a `delegate_task` with `role:
-"research"` and `isolation: "shared"` to do the reading, and tell it to change nothing.
+the scope often lives there. Look at the code it points to under `<main>`, enough to know which
+files and areas it will touch. When `<main>` may be behind or on another branch, run `git -C
+<main> fetch origin` and read with `git -C <main> show origin/<base>:<path>`. For a large or
+vague request, start a `delegate_task` with `role: "research"` and `isolation: "shared"` to do
+the reading. Its brief names `<main>` as the folder to read and tells it to change nothing.
 
 Check the tracker before drawing boundaries. Search open issues, and the board named by
 `wt.project` in `<container>/.wt`, for issues that overlap the requested work and for older
@@ -470,8 +493,8 @@ question. Find their paths by matching `git -C <main> worktree list` against `ar
 - A fix round finds the worktree on the wrong branch or with changes it didn't make. Stop that
   PR and ask. Don't clean it up.
 - The ledger is missing or doesn't match the PRs on GitHub. First move any old Decisions
-  section and merged or dropped rows out as The ledger describes. Then rebuild it with open PRs
-  only, from `gh pr list -R <owner>/<repo> --state open --author @me --limit 100 --json
-  number,title,url,isDraft,headRefName,baseRefName` and the open PR threads, with draft PRs as
-  `pr-open` and the rest as `ready`. Never rebuild `decisions.md`. Show the user what you
-  rebuilt, and continue once they confirm.
+  section and merged or dropped rows out as The ledger describes. Then rebuild it, starting
+  with its header, with open PRs only, from `gh pr list -R <owner>/<repo> --state open --author
+  @me --limit 100 --json number,title,url,isDraft,headRefName,baseRefName` and the open PR
+  threads, with draft PRs as `pr-open` and the rest as `ready`. Never rebuild `decisions.md`.
+  Show the user what you rebuilt, and continue once they confirm.

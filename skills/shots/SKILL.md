@@ -33,25 +33,41 @@ with `/wt:shots` and the same PR URL, skip the current request and reply with it
 one line saying a newer request replaces it. The newer one captures the PR's head as it is when
 that capture starts (see Read the request). Outside T3 there's no queue to check.
 
+This thread starts in the T3 project's folder. That may be the wt container, which isn't a git
+checkout. Find the container and the main checkout first:
+
+```bash
+if [ -e main/.git ]; then        # the folder contains .wt and main/.git
+  container=$(pwd -P)
+  main=$container/main
+else
+  common=$(git rev-parse --path-format=absolute --git-common-dir)
+  main=$(dirname "$common")
+  container=$(dirname "$main")
+fi
+```
+
+From here on, `<container>` and `<main>` are those paths. Run git as `git -C <main>`, `wt`
+from `<main>` (`cd <main> && wt …`), and pass gh the PR's URL rather than its number. When a
+request gives only a PR number, get its URL with
+`gh pr view <n> -R <owner>/<repo> --json url -q .url`, taking `<owner>/<repo>` from
+`(cd <main> && gh repo view --json nameWithOwner -q .nameWithOwner)`.
+
 In T3, the thread's title is how other runs find you. It must start with
 `Screenshot generator: <name>`, where `<name>` is `wt.name` in the repo's `.wt`
 (`git config -f <container>/.wt wt.name`). If the user started this thread by hand under
 another title, rename it with `t3_thread_update`.
 
-This thread starts in the T3 project's folder. That may be the wt container, which isn't a git
-checkout, so run git as `git -C <main>`, where `<main>` is the main checkout, and pass gh the
-PR's URL rather than its number.
-
 ## 2. Set up the runner
 
 **The runner worktree.** Look for one in `git -C <main> worktree list` whose path ends in
-`shots-runner`. With none, run `wt new --base origin/<base> shots-runner` from the main
-checkout and install dependencies with the package manager the lockfile implies. The runner
-stays detached at whatever commit a request needs, so never edit or commit there.
+`shots-runner`. With none, run `cd <main> && wt new --base origin/<base> shots-runner` and
+install dependencies with the package manager the lockfile implies. The runner stays detached
+at whatever commit a request needs, so never edit or commit there.
 
 **The runner scripts.** They live in `~/.cache/wt-shots/<repo>/runner/`, outside every
 checkout, beside their logs and pid files. Reuse them when they exist. Otherwise write them
-for this repo:
+for this repo, with absolute paths so they run from any folder:
 
 - `up.sh` starts the app's servers from the runner worktree, on ports `main/` doesn't use. If
   the repo routes local hostnames through a proxy (Caddy, say), it adds a route for
@@ -68,11 +84,12 @@ for this repo:
 An env manager can override variables set before it. `mise exec` did, which broke the API
 proxy until the ports went inside it: `mise exec -- env PORT=… <cmd>`.
 
-**The capture script.** Use the repo's own when it has one. Look in CLAUDE.md, AGENTS.md and
-the task runner (for example `mise run shots`). Older commits don't have it, so keep a copy
-from `origin/<base>` in the runner folder, with `node_modules` linked to the runner
-worktree's. When the repo has none, write one with Playwright in the runner folder that
-follows the rules under Capture.
+**The capture script.** Use the repo's own when it has one. Look in `<main>/CLAUDE.md`,
+`<main>/AGENTS.md` and the task runner's config, reading them yourself, since a session started
+in the container doesn't load them. Run the task runner (for example `mise run shots`) from the
+runner worktree. Older commits don't have the script, so keep a copy from `origin/<base>` in
+the runner folder, with `node_modules` linked to the runner worktree's. When the repo has none,
+write one with Playwright in the runner folder that follows the rules under Capture.
 
 Run `up.sh` when a request needs the servers and they're down, as part of the capture (see
 Capture). If another session asks you to free memory, run `down.sh` and reply with what you
@@ -115,7 +132,8 @@ pushes finish, so they can't slow the frames, and keeps normal priority for fram
 Write the runs this request needs to `capture.sh` in the runner folder, starting with
 `set -e`, one command per line: `up.sh` when the servers are down, the after run, the before
 run unless the cache has it, and the noise baseline runs for screens new to the cache. Then run
-it in the background and wait for it to finish:
+it in the background from the runner worktree, so the lock's holder line names the repo, and
+wait for it to finish:
 
 ```bash
 wt heavy --fg -- zsh <runner>/capture.sh
