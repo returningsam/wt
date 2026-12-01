@@ -38,9 +38,13 @@ In T3, the thread's title is how other runs find you. It must start with
 (`git config -f <container>/.wt wt.name`). If the user started this thread by hand under
 another title, rename it with `t3_thread_update`.
 
+This thread starts in the T3 project's folder. That may be the wt container, which isn't a git
+checkout, so run git as `git -C <main>`, where `<main>` is the main checkout, and pass gh the
+PR's URL rather than its number.
+
 ## 2. Set up the runner
 
-**The runner worktree.** Look for one in `git worktree list` whose path ends in
+**The runner worktree.** Look for one in `git -C <main> worktree list` whose path ends in
 `shots-runner`. With none, run `wt new --base origin/<base> shots-runner` from the main
 checkout and install dependencies with the package manager the lockfile implies. The runner
 stays detached at whatever commit a request needs, so never edit or commit there.
@@ -80,10 +84,10 @@ Check `gh --version`. Uploading needs gh 2.99.0 or later. With an older gh, repl
 needs upgrading and stop.
 
 Work out both SHAs with commands, never from memory or from the request. The after state is
-`gh pr view <n> --json headRefOid,baseRefName`. The before state is
-`git merge-base origin/<base> <after>`, run after `git fetch origin <base>` so a stale ref
-doesn't move it. A branch that hasn't been pushed still resolves, since worktrees share one
-object store. If the request names different SHAs, use yours and say so in the reply.
+`gh pr view <url> --json headRefOid,baseRefName`. The before state is
+`git -C <main> merge-base origin/<base> <after>`, run after `git -C <main> fetch origin <base>`
+so a stale ref doesn't move it. A branch that hasn't been pushed still resolves, since worktrees
+share one object store. If the request names different SHAs, use yours and say so in the reply.
 
 The request gives the screens, steps and states to shoot and any app inputs (a colorway, a
 feature flag, a role). It marks each screen "changes", with what should change on it, or
@@ -143,9 +147,9 @@ Things that went wrong before:
 
 Name each shot for its screen and state alone (`center-12.1.png`, `settings-dark.png`). Keep
 the before set in `~/.cache/wt-shots/<repo>/<sha7>/`, where `<sha7>` is
-`git rev-parse --short=7` of the merge base. PRs cut from the same base share it, so reuse
-what's there and shoot only the screens it's missing. Whenever you add a screen to a SHA's
-folder, take it a second time into `<sha7>-noise/` as its noise baseline. A run with
+`git -C <main> rev-parse --short=7` of the merge base. PRs cut from the same base share it, so
+reuse what's there and shoot only the screens it's missing. Whenever you add a screen to a
+SHA's folder, take it a second time into `<sha7>-noise/` as its noise baseline. A run with
 non-default inputs gets its own folders (`<sha7>-<input>/` and `<sha7>-<input>-noise/`).
 Each after run goes in a fresh `mktemp -d`.
 
@@ -224,10 +228,10 @@ still has one. Add `--check <screen>` for each, and name them in the reply.
 A check-only request skips this step. When any other request leaves no rows, add no
 Screenshots section. If the body has a `### Screenshots` section from an earlier request,
 write the body without it to `body.md` in `<out-dir>` and publish it with
-`gh pr edit <n> --body-file <out-dir>/body.md`, since `wt shots-attach` needs at least one
+`gh pr edit <url> --body-file <out-dir>/body.md`, since `wt shots-attach` needs at least one
 image. Otherwise leave the body alone, and go on to Reply.
 
-Write the PR's whole body to `body.md` in `<out-dir>`: its current body (`gh pr view <n>
+Write the PR's whole body to `body.md` in `<out-dir>`: its current body (`gh pr view <url>
 --json body -q .body`) with the Screenshots section added after the other sections and
 before the `Closes`/`Refs` line. If the body already has a `### Screenshots` section,
 replace that section in place. Change nothing else in the body.
