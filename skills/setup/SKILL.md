@@ -93,21 +93,26 @@ user to rename it in the project's settings. Never write to `state.sqlite` direc
 
 ## 5. Earlier compaction in main/
 
-Check whether sessions started in `main/` already compact early:
+Check whether any settings layer already sets the compaction window:
 
 ```bash
-jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty' "$root/.claude/settings.local.json" 2>/dev/null
+for f in ~/.claude/settings.json "$root/.claude/settings.json" "$root/.claude/settings.local.json"; do
+  jq -r --arg f "$f" '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty | "\($f): \(.)"' "$f" 2>/dev/null
+done
 ```
 
-If it prints nothing, offer to set it to `200k`, and recommend yes. Sessions started in
-`main/`, which is where the coordinator runs, then compact at about 200k tokens instead of
-the model's full window, so each call of a long coordinator session sends far less. PR
-threads run in worktrees and aren't affected, and the coordinator keeps its state in its
-ledger, so compaction loses little.
+If one does, report its value and skip this section, since the user chose it. Also check that
+git ignores the file with `git -C "$root" check-ignore -q .claude/settings.local.json`. If it
+doesn't, tell the user to add `.claude/settings.local.json` to the repo's `.gitignore` or
+their global one and run `/wt:setup` again, and skip the offer.
 
-Before writing, check that git ignores the file with
-`git -C "$root" check-ignore -q .claude/settings.local.json`. If it doesn't, tell the user
-and don't write it. On yes, merge the key into the existing JSON, keeping every other key:
+Otherwise, offer to set it to `200k`, and recommend yes. Every Claude Code session started in
+`main/` then compacts at about 200k tokens instead of the model's full window. That includes
+the coordinator, the screenshot generator, and the user's own sessions there. PR threads run
+in their own worktrees, which don't have this file, so they aren't affected. The coordinator
+keeps its state in its ledger, so compaction costs it little, and each call of a long
+coordinator session sends far less. Other sessions in `main/` keep only the compaction
+summary. On yes, merge the key into the existing JSON, keeping every other key:
 
 ```bash
 f="$root/.claude/settings.local.json"

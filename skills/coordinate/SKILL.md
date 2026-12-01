@@ -56,11 +56,12 @@ never switch branches, edit, or commit in it. Read worktrees by absolute path. Y
 threads write in `<container>/.coordinator/`, outside every checkout. In a runtime mode
 narrower than auto, those writes ask the user first, so say so when you take the role.
 
-Check whether sessions in `main/` compact early with `jq -r
-'.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty'` on `main/.claude/settings.local.json`, which
-may not exist. If it prints nothing, tell the user once, when you take the role, that this
-session compacts only near the model's full window, and point them at `/wt:setup` to set it.
-Don't set it yourself, and don't stop over it.
+Check whether this session compacts early. Run `jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
+// empty' <file> 2>/dev/null` on `~/.claude/settings.json`, `main/.claude/settings.json`, and
+`main/.claude/settings.local.json`, any of which may not exist. If none prints a value, tell
+the user once, when you take the role, that this session compacts only near the model's full
+window, and point them at `/wt:setup` to set it and then restart this thread. Don't set it
+yourself, and don't stop over it.
 
 You act only when a message arrives: from the user, from a PR thread or helper session, or from
 a PR you watch. Nothing runs on a schedule. Other sessions may send work here with
@@ -73,12 +74,13 @@ restarts. You read it every turn, so it holds only current state. At the start o
 read it and refresh every row that has a PR with one call:
 
 ```bash
-gh pr list --state all --author @me --limit 100 --json number,state,isDraft,headRefName,baseRefName
+gh pr list --state open --author @me --limit 100 --json number,isDraft,headRefName,baseRefName
 ```
 
 Match the rows by PR number. For a row the list leaves out, use `gh pr view <n> --json
-state,isDraft,headRefName,baseRefName`. T3 doesn't wake you when a PR merges, so this refresh
-is where you find merges (see Follow the PRs). When a PR's draft state doesn't match its row,
+state,isDraft,headRefName,baseRefName`, which is how merged and closed PRs show up. T3 doesn't
+wake you when a PR merges, so this refresh is where you find merges and closes (see Follow the
+PRs). When a PR's draft state doesn't match its row,
 run the ready check in Follow the PRs and set both from it. Write the ledger before ending any
 turn that changed something, and rewrite rows in place.
 
@@ -99,12 +101,17 @@ turn that changed something, and rewrite rows in place.
 
 Decisions go in `<container>/.coordinator/decisions.md`, one dated line each: the question, the
 answer, and who decided (the user or you). Only append to it, and never read it whole. When a
-question might already be settled, search it with `grep -i`. Read `archive.md` only when the
-user asks about a merged or dropped PR.
+question might already be settled, search it with `grep -i` for the PR key, the issue number,
+and the area. With no `decisions.md`, nothing is settled yet. Search `archive.md` with `grep`
+when the user asks about a merged or dropped PR, or when cleaning up worktrees, and never read
+it whole either.
 
 A ledger from an older version of this skill may still have a Decisions section, or rows for
-merged and dropped PRs. When it does, append the section to `decisions.md` and the rows to
-`archive.md`, then remove them from the ledger.
+merged and dropped PRs. Move them out before the refresh, with shell rather than by reading
+them: find the section's line range with `grep -n '^#'`, append it with `sed -n '<a>,<b>p'
+ledger.md >> decisions.md`, then delete that range from the ledger with `sed -i ''`. Do the
+same for the merged and dropped rows into `archive.md`, dating any row that has no date with
+today's date.
 
 ## 3. What needs the user
 
@@ -370,8 +377,10 @@ conflicts. PR threads never watch. Never poll. On a wake:
 - **A review comment from a person**: no action. That's between the user and the reviewer. If
   the user brings one here, treat it as a request.
 - **A bot comment** (preview deployment status and links): ignore it.
-- **Closed without merging**: mark the row `dropped`, move it to `archive.md`, unlink it with
-  `unlink_pull_request`, and tell the user.
+- **Closed without merging**, on a wake or found by the turn-start refresh: mark the row
+  `dropped`, unlink it with `unlink_pull_request`, and tell the user. If another row is stacked
+  on it or depends on it, ask the user what happens to those rows (Branching), and keep the
+  dropped row in the ledger until they answer. Then move it to `archive.md`.
 - **Watching stopped** after repeated comment-only wakes: call `watch_pull_request` again.
 
 T3 doesn't wake you when a PR merges. When the refresh at the start of a turn finds one, mark
@@ -435,8 +444,10 @@ The recommended merge order puts dependencies first, then whatever conflicts lea
 `git merge-tree --write-tree origin/<a> origin/<b>` on each pair of open sibling branches. A
 non-zero exit means they conflict, so name the files.
 
-Merged PRs keep their worktrees. Ask before `wt rm`, batching the merged ones into one question
-with their worktree paths from `archive.md`, or point the user at `/wt:clean`.
+Merged and dropped PRs keep their worktrees. Ask before `wt rm`, batching them into one
+question. Find their paths by matching `git worktree list` against `archive.md` with `grep`,
+and after `wt rm`, append `removed <date>` to each row it removed. Or point the user at
+`/wt:clean`.
 
 ## Stops
 
@@ -444,8 +455,9 @@ with their worktree paths from `archive.md`, or point the user at `/wt:clean`.
   output.
 - A fix round finds the worktree on the wrong branch or with changes it didn't make. Stop that
   PR and ask. Don't clean it up.
-- The ledger is missing or doesn't match the PRs on GitHub. Rebuild it with open PRs only, from
-  `gh pr list --author @me --json number,state,isDraft,headRefName` and the open PR threads,
-  with draft PRs as `pr-open` and the rest as `ready`. Rows the old ledger had for merged or
-  closed PRs go to `archive.md`. Never rebuild `decisions.md`. Show the user what you rebuilt,
-  and continue once they confirm.
+- The ledger is missing or doesn't match the PRs on GitHub. First move any old Decisions
+  section and merged or dropped rows out as The ledger describes. Then rebuild it with open PRs
+  only, from `gh pr list --state open --author @me --limit 100 --json
+  number,title,url,isDraft,headRefName,baseRefName` and the open PR threads, with draft PRs as
+  `pr-open` and the rest as `ready`. Never rebuild `decisions.md`. Show the user what you
+  rebuilt, and continue once they confirm.

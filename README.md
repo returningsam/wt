@@ -117,8 +117,9 @@ and the rows of merged and dropped PRs go in `decisions.md` and `archive.md` nex
 ledger stays small.
 
 The `setup` skill (`/wt:setup`) writes or updates `.wt`. It suggests a name and finds the
-repo's project board from the boards its recent issues are on. It also offers to make sessions
-started in `main/`, such as the coordinator, auto-compact at about 200k tokens.
+repo's project board from the boards its recent issues are on. It also offers to make every
+session started in `main/` auto-compact at about 200k tokens. That covers the coordinator, the
+screenshot generator, and your own sessions there, but not PR threads in worktrees.
 
 The `clean` skill (`/wt:clean`) lists the repo's worktrees, sorts them by whether removing
 them loses anything, and runs `wt rm` on the ones you pick.
