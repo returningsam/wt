@@ -98,7 +98,8 @@ above, never the bottom of a stack or `main` for a stacked PR, so one PR's table
 a stack's combined change. If a request asks for one table covering a whole stack, reply asking
 rather than capturing it. Test evidence (a whole-app sweep, a functional run such as an export
 or import, timing or every-frame strips, variant runs that show no difference) goes in the
-reply, not the table.
+reply, not the table. Write each evidence run to a fresh `mktemp -d`, never into
+`~/.cache/wt-shots`.
 
 ## 4. Capture
 
@@ -142,12 +143,17 @@ Things that went wrong before:
 ## 5. Cache the before shots by SHA
 
 Name each shot for its screen and state alone (`center-12.1.png`, `settings-dark.png`). Keep
-the before set in `~/.cache/wt-shots/<repo>/<sha7>/`, where `<sha7>` is
-`git rev-parse --short=7` of the merge base. PRs cut from the same base share it, so reuse
+the before set in `~/.cache/wt-shots/<repo>/<sha7>/`, where `<repo>` is `wt.name` and `<sha7>`
+is `git rev-parse --short=7` of the merge base. PRs cut from the same base share it, so reuse
 what's there and shoot only the screens it's missing. Whenever you add a screen to a SHA's
 folder, take it a second time into `<sha7>-noise/` as its noise baseline. A run with
 non-default inputs gets its own folders (`<sha7>-<input>/` and `<sha7>-<input>-noise/`).
 Each after run goes in a fresh `mktemp -d`.
+
+The cache holds only `runner/`, before sets, and noise baselines, in folders named by those
+patterns, so frame strips, every-frame or timing captures, and other evidence runs never go
+there. `wt gc` deletes a cache folder once it's more than 3 days old, unless its SHA is the head
+or merge base of an open PR, and leaves folders with other names alone.
 
 ## 6. Diff and review
 

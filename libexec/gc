@@ -1,0 +1,236 @@
+#!/bin/zsh
+# Usage: wt gc [--dry-run] [--all]
+#
+# Removes the repo's merged worktrees and prunes its stale screenshot cache folders.
+# --all does it for every repo in the registry, --dry-run prints what it would do.
+#
+# A worktree on wt/<branch> goes only when it's clean, no process has its cwd inside it, and
+# either wt/<branch> is an ancestor of the default branch (with at least one commit made on it)
+# or a merged PR for <branch> contains it. After a squash merge, <branch> in main/ goes too
+# when nothing has it checked out and the PR contains it.
+# A folder in ~/.cache/wt-shots/<wt.name>/ goes when it's over 3 days old and its <sha> prefix
+# is neither the head nor the merge base of an open PR. runner/ always stays.
+# Anything that needs gh is skipped when gh fails.
+#
+# The registry is ~/.local/state/wt/repos, one container path per line. wt new and wt gc add
+# the current repo to it. WT_STATE_DIR and WT_SHOTS_DIR override the two locations.
+# Exits 1 when a removal failed.
+
+set -uo pipefail
+zmodload zsh/datetime zsh/stat
+
+die() { print -u2 -- "wt gc: $1"; exit 1; }
+
+dry= all=
+while (( $# )); do
+  case $1 in
+    -n|--dry-run) dry=1; shift ;;
+    -a|--all) all=1; shift ;;
+    *) die "usage: wt gc [--dry-run] [--all]" ;;
+  esac
+done
+
+state=${WT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}
+registry=$state/repos
+shots=${WT_SHOTS_DIR:-$HOME/.cache/wt-shots}
+libexec=${0:A:h}
+lsof=${commands[lsof]:-/usr/sbin/lsof}
+grace=$(( 3 * 86400 ))
+failed=0
+export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
+# In a partial clone, looking up a missing commit would fetch from the promisor remote, one at a time.
+export GIT_NO_LAZY_FETCH=1
+
+errf=$(mktemp "${TMPDIR:-/tmp}/wt-gc.XXXXXX") || die "mktemp failed"
+trap 'rm -f $errf' EXIT
+
+register() {
+  mkdir -p $state 2>/dev/null || return
+  [[ -f $registry ]] && grep -Fxq -- $1 $registry && return
+  print -r -- $1 >> $registry
+}
+
+current=
+if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+   [[ -f ${common:h:h}/.wt ]]; then
+  current=${common:h:h}
+  register $current
+fi
+
+gc_repo() {
+  local container=$1 root=$1/main name
+  name=$(git config -f $container/.wt wt.name 2>/dev/null) || name=${container:t}
+  say() { print -r -- "$name: $*" }
+  g() { git -C $root "$@" }
+
+  g rev-parse -q --git-dir >/dev/null 2>&1 || { say "skipped: no git checkout at $root"; return }
+  g fetch -q --prune origin 2>/dev/null || say "git fetch failed, checking against local refs"
+  local default=$(g symbolic-ref -q --short refs/remotes/origin/HEAD || print main)
+
+  # gh would pick an upstream remote over origin, but every check here is against origin.
+  local gh_ok=1 url=$(g remote get-url origin 2>/dev/null) ghrepo=()
+  [[ $url =~ '^([a-z+]+://)?([^@/]+@)?([^:/]+)[:/](.+/[^/]+)$' ]] && ghrepo=(-R $match[3]/${match[4]%.git})
+  if (( ! $+commands[gh] )); then
+    gh_ok=0; say "gh not found: skipping squash-merge checks and the screenshot cache"
+  fi
+  # Puts gh's output in $gh_out; on failure says why once and turns off everything that needs gh.
+  ghq() {
+    (( gh_ok )) || return 1
+    gh_out=$(cd $root && gh "$@" $ghrepo 2>$errf) && return
+    gh_ok=0
+    say "gh failed ($(head -1 $errf)): skipping squash-merge checks and the screenshot cache"
+    return 1
+  }
+  # Makes a PR head commit available locally, fetching the PR's ref when it isn't.
+  have_commit() {
+    g cat-file -e "$2^{commit}" 2>/dev/null && return
+    g fetch -q origin refs/pull/$1/head 2>/dev/null
+    g cat-file -e "$2^{commit}" 2>/dev/null
+  }
+
+  local dir wtb flags branch why oid n line reflog gh_out
+  local -a force users
+  while IFS=$'\t' read -r -u3 dir wtb flags; do
+    [[ $dir == $root || $wtb != refs/heads/wt/* || $dir == *shots-runner ]] && continue
+    [[ $flags == *prunable* ]] && continue
+    wtb=${wtb#refs/heads/}
+    branch=${wtb#wt/}
+    if [[ $flags == *locked* ]]; then say "skipped ${dir:t}: locked"; continue; fi
+
+    why= oid= n= force=()
+    # A worktree nobody has committed in yet also sits on the default branch's history.
+    reflog=$'\n'$(g reflog show --format=%gs refs/heads/$wtb -- 2>/dev/null)
+    if g merge-base --is-ancestor $wtb $default 2>/dev/null &&
+       [[ $reflog == $'\n' || $reflog == *$'\n'commit* ]]; then
+      why="merged into $default"
+    fi
+
+    if ! line=$(git -C $dir status --porcelain 2>/dev/null); then
+      [[ -n $why ]] && say "skipped ${dir:t} ($wtb): $why, but git status failed"
+      continue
+    elif [[ -n $line ]]; then
+      [[ -n $why ]] && say "skipped ${dir:t} ($wtb): $why, but has uncommitted changes"
+      continue
+    fi
+
+    if [[ -z $why ]]; then
+      ghq pr list --head $branch --state merged --limit 100 \
+        --json number,headRefOid --jq '.[] | "\(.number) \(.headRefOid)"' || continue
+      for line in ${(f)gh_out}; do
+        n=${line%% *} oid=${line#* }
+        if ! have_commit $n $oid; then
+          say "skipped ${dir:t} ($wtb): PR #$n's head ${oid[1,7]} isn't available locally"
+          continue
+        fi
+        if g merge-base --is-ancestor $wtb $oid; then
+          why="PR #$n merged" force=(--force)
+          break
+        fi
+      done
+      [[ -n $why ]] || continue
+    fi
+
+    if ! users=(${(f)"$($lsof -a -d cwd -Fcn 2>/dev/null)"}) || (( ! $#users )); then
+      say "skipped ${dir:t} ($wtb): lsof failed, so it can't tell whether anything runs there"
+      continue
+    fi
+    users=(${(f)"$(print -rl -- $users | awk -v d=${dir:A} '
+      /^c/ { c = substr($0, 2) }
+      /^n/ { p = substr($0, 2); if (p == d || index(p, d "/") == 1) print c }' | sort -u)"})
+    if (( $#users )); then
+      say "skipped ${dir:t} ($wtb): $why, but in use by ${(j:, :)users}"
+      continue
+    fi
+
+    if [[ -n $dry ]]; then
+      say "would remove ${dir:t} ($wtb, $why)"
+    elif line=$($libexec/rm $force $dir 2>&1); then
+      say "removed ${dir:t} ($wtb, $why)"
+    else
+      say "failed to remove ${dir:t}: ${line#wt rm: }"
+      failed=1
+      continue
+    fi
+
+    # wt rm keeps <branch> after a squash merge, since the default branch doesn't contain it.
+    [[ -n $force ]] && g show-ref -q --verify refs/heads/$branch || continue
+    if line=$(g worktree list --porcelain | grep -Fx -B2 "branch refs/heads/$branch" | sed -n 's/^worktree //p'); [[ -n $line ]]; then
+      say "kept branch $branch: checked out in $line"
+    elif g merge-base --is-ancestor $branch $oid; then
+      if [[ -n $dry ]]; then
+        say "would delete branch $branch (in PR #$n)"
+      elif g branch -q -D $branch; then
+        say "deleted branch $branch (in PR #$n)"
+      else
+        failed=1
+      fi
+    fi
+  done 3< <(g worktree list --porcelain | awk '
+    /^worktree / { if (p != "") print p "\t" b "\t" f; p = substr($0, 10); b = "-"; f = "-" }
+    /^branch / { b = substr($0, 8) }
+    /^locked/ { f = f "locked " }
+    /^prunable/ { f = f "prunable " }
+    END { if (p != "") print p "\t" b "\t" f }')
+
+  local cache=$shots/$name
+  [[ -d $cache ]] || return
+  ghq pr list --state open --limit 1000 \
+    --json number,headRefOid,baseRefName --jq '.[] | "\(.number) \(.headRefOid) \(.baseRefName)"' || return
+
+  local -a keep odd
+  local base mb sha folder
+  local -A st
+  for line in ${(f)gh_out}; do
+    n=${line%% *} line=${line#* } oid=${line%% *} base=${line#* }
+    if ! have_commit $n $oid || ! mb=$(g merge-base origin/$base $oid 2>/dev/null); then
+      say "skipped the screenshot cache: no merge base for PR #$n"
+      return
+    fi
+    keep+=($oid $mb)
+  done
+
+  for folder in $cache/*(N/); do
+    [[ ${folder:t} == runner ]] && continue
+    if [[ ! ${folder:t} =~ '^([0-9a-f]{7,40})(-.+)?$' ]]; then
+      odd+=(${folder:t})
+      continue
+    fi
+    sha=$match[1]
+    zstat -H st $folder 2>/dev/null || continue
+    (( EPOCHSECONDS - st[mtime] > grace )) || continue
+    (( ${keep[(I)$sha*]} )) && continue
+    if [[ -n $dry ]]; then
+      say "would prune shots cache ${folder:t}"
+    elif rm -rf -- $folder; then
+      say "pruned shots cache ${folder:t}"
+    else
+      say "failed to prune shots cache ${folder:t}"
+      failed=1
+    fi
+  done
+  (( $#odd )) && say "left alone in $cache: ${(j:, :)odd} (not <sha>[-<input>][-noise])"
+}
+
+if [[ -n $all ]]; then
+  [[ -f $registry ]] || { print -r -- "wt gc: no repos registered yet in $registry"; exit 0 }
+  repos=(${(u)${(f)"$(<$registry)"}})
+  live=()
+  for c in $repos; do
+    if [[ -f $c/.wt ]]; then
+      live+=($c)
+    elif [[ -n $dry ]]; then
+      print -r -- "wt gc: would drop $c from the registry: no .wt"
+    else
+      print -r -- "wt gc: dropped $c from the registry: no .wt"
+    fi
+  done
+  if [[ -z $dry ]] && (( $#live != $#repos )); then
+    print -rl -- $live >| $registry.$$ && mv $registry.$$ $registry
+  fi
+  for c in $live; do gc_repo $c; done
+else
+  [[ -n $current ]] || die "not in a wt repo (no .wt next to the main checkout); use --all for every registered repo"
+  gc_repo $current
+fi
+
+exit $failed

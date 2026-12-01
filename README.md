@@ -51,6 +51,25 @@ export PATH="$HOME/.claude/plugins/marketplaces/wt/bin:$PATH"
 - `wt rm [--force] <branch | path>` — remove the worktree and its `wt/` branch, and point
   `<branch>` back at `origin/<branch>`. Refuses when the worktree is dirty or its commits
   exist nowhere else.
+- `wt gc [--dry-run] [--all]`: removes the repo's merged worktrees and prunes its stale
+  screenshot cache folders. `--all` does it for every repo in the registry (see below), and
+  `--dry-run` prints what it would do without removing anything.
+
+  It removes a worktree on `wt/<branch>` only when the tree is clean, no process has its working
+  directory inside it, and the work has merged. Merged means `wt/<branch>` is an ancestor of the
+  default branch and has at least one commit made on it, or a merged PR for `<branch>` contains
+  `wt/<branch>`. For that squash-merge case it runs `wt rm --force`, then deletes `<branch>` in
+  `main/` when nothing has it checked out and the PR contains it. It skips the main checkout,
+  the `shots-runner` worktree, and worktrees that aren't on a `wt/` branch.
+
+  In `~/.cache/wt-shots/<wt.name>/` it deletes a folder named `<sha>`, `<sha>-noise`,
+  `<sha>-<input>`, or `<sha>-<input>-noise` once the folder is more than 3 days old, unless
+  `<sha>` starts the head or merge base of an open PR. It keeps `runner/` and names any folder
+  that doesn't fit those patterns without touching it.
+
+  The PR checks use `gh` against `origin`'s GitHub repo. When `gh` is missing or fails, gc skips
+  the squash-merge check and the cache and says so. It prints one line per removal, per pruned
+  folder, and per merged worktree it had to skip, and exits 1 when a removal failed.
 - `wt migrate` — move a repo into the `main/` + `worktrees/` layout. Repairs existing
   worktrees and moves Claude's per-project history to the new path. Run it with the editor and
   dev servers closed; it moves the repo out from under anything open on it.
@@ -77,6 +96,11 @@ export PATH="$HOME/.claude/plugins/marketplaces/wt/bin:$PATH"
   second time under a holder deadlocks. Off macOS it uses `flock`, or runs the command without
   a lock when neither exists.
 
+`~/.local/state/wt/repos` is the registry `wt gc --all` walks, with one container path per line.
+`wt new` and `wt gc` add the current repo, and `wt gc --all` drops repos whose `.wt` is gone.
+It follows `XDG_STATE_HOME` when that's set. `WT_STATE_DIR` and `WT_SHOTS_DIR` move the state
+folder and the screenshot cache, for testing.
+
 `wt new` exits 3 when the repo still needs migrating, or when `.wt` is missing. `wt` with no
 arguments lists the commands.
 
@@ -87,6 +111,10 @@ Before 0.8.0 these were separate scripts named `wt-new` and `wt-rm`. In 0.8.0,
 
 `WorktreeCreate` and `WorktreeRemove` hooks route `claude --worktree` and worktree-isolated
 subagents through `wt new` and `wt rm`, so agent worktrees land in the same layout.
+
+A `SessionStart` hook runs the plugin's own `wt gc --all` in the background, at most once a
+day. It writes the run's output to `~/.local/state/wt/gc.log`, holds `gc.lock` beside it so two
+sessions can't start it at once, and prints nothing into the session.
 
 The `pr` skill (`/wt:pr`) implements an issue in a worktree (a bug fix, a feature, anything a
 PR can resolve), runs independent reviews over it, then opens an assigned PR from `wt/<branch>`
@@ -111,14 +139,16 @@ approval. Then it starts a delegated T3 thread for each PR that runs `/wt:pr` in
 worktree. PR threads talk only to the coordinator. The coordinator answers what the approved
 plan already settles, asks you the rest, and runs the screenshot generator for them. It watches the PRs,
 sends a PR's own thread back to fix failing checks and conflicts, leaves review comments to
-you, and tells you when each PR is ready, with a merge order. It never merges. Its state lives
-in `<repo>/.coordinator/ledger.md`.
+you, and tells you when each PR is ready, with a merge order. It never merges. When a PR
+merges, it runs `wt gc` to remove the PR's worktree. Its state lives in
+`<repo>/.coordinator/ledger.md`.
 
 The `setup` skill (`/wt:setup`) writes or updates `.wt`. It suggests a name and finds the
 repo's project board from the boards its recent issues are on.
 
-The `clean` skill (`/wt:clean`) lists the repo's worktrees, sorts them by whether removing
-them loses anything, and runs `wt rm` on the ones you pick.
+The `clean` skill (`/wt:clean`) lists the repo's worktrees, removes the merged ones with
+`wt gc`, sorts the rest by whether removing them loses anything, and runs `wt rm` on the ones
+you pick.
 
 ## Rules that keep `git pull` working
 

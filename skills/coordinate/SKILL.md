@@ -30,6 +30,8 @@ yourself.
 - marking a PR ready for review with `gh pr ready`, and back to draft with `--undo`;
 - linking each PR to this thread and unlinking it once it merges or closes;
 - recreating a PR's worktree with `wt new` when a fix round needs it and it's gone;
+- running `wt gc` once a PR merges, which removes merged worktrees, their branches, and stale
+  screenshot cache folders;
 - writing files in `<container>/.coordinator/`.
 
 Everything on the "Ask first" list needs the user's yes. Never edit code, merge, force-push,
@@ -119,14 +121,15 @@ open decision in one call of up to four questions.
    after a failure, another provider or a pricier model, and extra review rounds.
 8. **GitHub.** Filing issues, commenting on, editing, or closing issues, closing PRs, requesting
    reviewers, and board moves other than /wt:pr's two.
-9. **Stopping and cleanup.** Canceling a running PR thread, closing a helper session, `wt rm`,
-   deleting branches, and closing PRs.
+9. **Stopping and cleanup.** Canceling a running PR thread, closing a helper session, `wt rm`
+   for a PR that hasn't merged, deleting branches other than through `wt gc`, and closing PRs.
 
 **Decide alone, and log it:** dispatch order within an approved plan; answers the plan, a
 standing approval, or an earlier decision already gives; one retry after a transient failure (a
 network or `gh` error); the first two fix rounds on a PR; retargeting a stacked PR after its
-parent merges; starting a helper session and asking it to free resources. /wt:pr and herd-review
-pick implementer tiers and reviewer counts, and apply confirmed review findings, on their own.
+parent merges; running `wt gc` for merged PRs; starting a helper session and asking it to free
+resources. /wt:pr and herd-review pick implementer tiers and reviewer counts, and apply
+confirmed review findings, on their own.
 
 The user can grant a standing approval at any time ("restacking is fine for this batch"). Write
 it to the ledger with its scope and stop asking within that scope.
@@ -349,7 +352,9 @@ the row `merged`, call `unwatch_pull_request`, and unlink it with `unlink_pull_r
 `unlink_pull_requests` with states merged and closed), so this thread lists only open PRs.
 Retarget each PR stacked on it with `gh pr edit <n> --base <branch>` onto the branch it merged
 into, unless GitHub already did, and send a fix round if that leaves a conflict.
-Then start any approved PR that was waiting on it.
+Then start any approved PR that was waiting on it. Run `wt gc` from `main/` to remove the merged
+worktree, and log what it removed. When it skips the PR's worktree (uncommitted changes, a
+process running in it), say so above the next steps.
 
 **The ready check.** A PR stays a draft while its thread is building it, in a fix round, or
 waiting on screenshots. Run this check after each of its thread's reports and on each wake for
@@ -403,8 +408,8 @@ The recommended merge order puts dependencies first, then whatever conflicts lea
 `git merge-tree --write-tree origin/<a> origin/<b>` on each pair of open sibling branches. A
 non-zero exit means they conflict, so name the files.
 
-Merged PRs keep their worktrees. Ask before `wt rm`, batching the merged ones into one question,
-or point the user at `/wt:clean`.
+`wt gc` removes a merged PR's worktree once it's clean and nothing runs in it, and the plugin
+runs it for every repo once a day. Point the user at `/wt:clean` for worktrees it leaves.
 
 ## Stops
 
