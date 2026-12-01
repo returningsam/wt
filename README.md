@@ -143,8 +143,9 @@ ledger current, writes what lives only in the old thread's context to
 `<repo>/.coordinator/handoff.md`, releases the old thread's PRs and scheduled check, renames it
 `Coordinator (retired): <name>`, and starts the new thread. The old thread then only forwards
 messages that still reach it. After `wt-update`, a running session sees a new skill or a new
-skill version only after a restart, so for a plugin update, restart the old coordinator thread
-first, then run the handoff. The new thread loads the new version.
+skill version only after a restart. For a plugin update, restart the old coordinator thread
+first, only so it runs the current handoff skill, then run the handoff. The new thread loads the
+new `/wt:coordinate` on its own.
 
 The `setup` skill (`/wt:setup`) writes or updates `.wt`. It suggests a name and finds the
 repo's project board from the boards its recent issues are on. It also offers to make every
