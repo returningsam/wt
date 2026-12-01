@@ -56,6 +56,12 @@ never switch branches, edit, or commit in it. Read worktrees by absolute path. Y
 threads write in `<container>/.coordinator/`, outside every checkout. In a runtime mode
 narrower than auto, those writes ask the user first, so say so when you take the role.
 
+Check whether sessions in `main/` compact early with `jq -r
+'.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty'` on `main/.claude/settings.local.json`, which
+may not exist. If it prints nothing, tell the user once, when you take the role, that this
+session compacts only near the model's full window, and point them at `/wt:setup` to set it.
+Don't set it yourself, and don't stop over it.
+
 You act only when a message arrives: from the user, from a PR thread or helper session, or from
 a PR you watch. Nothing runs on a schedule. Other sessions may send work here with
 `t3_thread_send`. Treat it as the user's request, through the same plan and approval.
@@ -63,26 +69,42 @@ a PR you watch. Nothing runs on a schedule. Other sessions may send work here wi
 ## 2. The ledger
 
 The ledger is `<container>/.coordinator/ledger.md`. It is how the role survives compaction and
-restarts. At the start of every turn, read it and refresh each row that isn't `merged` or
-`dropped` with `gh pr view <n> --json state,isDraft,headRefName,baseRefName`. T3 doesn't wake
-you when a PR merges, so this refresh is where you find merges (see Follow the PRs). When a PR's
-draft state doesn't match its row, run the ready check in Follow the PRs and set both from it.
-Write the ledger before ending any turn that changed something. Rewrite rows in place; only the
-decisions log grows.
+restarts. You read it every turn, so it holds only current state. At the start of every turn,
+read it and refresh every row that has a PR with one call:
+
+```bash
+gh pr list --state all --author @me --limit 100 --json number,state,isDraft,headRefName,baseRefName
+```
+
+Match the rows by PR number. For a row the list leaves out, use `gh pr view <n> --json
+state,isDraft,headRefName,baseRefName`. T3 doesn't wake you when a PR merges, so this refresh
+is where you find merges (see Follow the PRs). When a PR's draft state doesn't match its row,
+run the ready check in Follow the PRs and set both from it. Write the ledger before ending any
+turn that changed something, and rewrite rows in place.
 
 - **Standing approvals.** What the user allowed without asking again, its scope (one PR, this
   batch, always), and the date.
-- **PRs.** One row per planned PR: key (`P1`, `P2`, …), title, issues with their trailer
-  (`Closes #12`, `Refs #15`), branch (the PR's `headRefName`), worktree path, base, effort,
-  depends on, status, PR thread link and task ID, PR URL, fix rounds used, and any open
-  screenshot request (its question's request ID, the generator run, and `held` or `sent`).
+- **PRs.** One row per planned PR that hasn't merged or been dropped: key (`P1`, `P2`, …),
+  title, issues with their trailer (`Closes #12`, `Refs #15`), branch (the PR's
+  `headRefName`), worktree path, base, effort, depends on, status, PR thread link and task ID,
+  PR URL, fix rounds used, and any open screenshot request (its question's request ID, the
+  generator run, and `held` or `sent`).
   Status is one of `planned`, `approved`, `running`, `asking`, `pr-open`, `fixing`, `ready`,
   `merged`, `dropped`.
-  On GitHub, `pr-open` and `fixing` PRs are drafts and `ready` PRs are marked ready.
+  On GitHub, `pr-open` and `fixing` PRs are drafts and `ready` PRs are marked ready. When a row
+  reaches `merged` or `dropped`, append it to `<container>/.coordinator/archive.md` with the
+  date and remove it from the ledger.
 - **Helper sessions.** Each helper's thread link, and whether its resources are running.
 - **Waiting on the user.** Each open question and the PR it blocks.
-- **Decisions.** One dated line each: the question, the answer, and who decided (the user or
-  you).
+
+Decisions go in `<container>/.coordinator/decisions.md`, one dated line each: the question, the
+answer, and who decided (the user or you). Only append to it, and never read it whole. When a
+question might already be settled, search it with `grep -i`. Read `archive.md` only when the
+user asks about a merged or dropped PR.
+
+A ledger from an older version of this skill may still have a Decisions section, or rows for
+merged and dropped PRs. When it does, append the section to `decisions.md` and the rows to
+`archive.md`, then remove them from the ledger.
 
 ## 3. What needs the user
 
@@ -125,8 +147,9 @@ open decision in one call of up to four questions.
 **Decide alone, and log it:** dispatch order within an approved plan; answers the plan, a
 standing approval, or an earlier decision already gives; one retry after a transient failure (a
 network or `gh` error); the first two fix rounds on a PR; retargeting a stacked PR after its
-parent merges; starting a helper session and asking it to free resources. /wt:pr and herd-review
-pick implementer tiers and reviewer counts, and apply confirmed review findings, on their own.
+parent merges; starting a helper session and asking it to free resources. Log each one in
+`decisions.md`. /wt:pr and herd-review pick implementer tiers and reviewer counts, and apply
+confirmed review findings, on their own.
 
 The user can grant a standing approval at any time ("restacking is fine for this batch"). Write
 it to the ledger with its scope and stop asking within that scope.
@@ -140,8 +163,8 @@ answer. Session news and status go above it.
 - Review and merge items are only for `ready` PRs. A draft PR is status, so say it above the
   list ("P1 is a draft until its screenshots are in").
 - The user merges without telling you. Before listing a PR, check its live state with
-  `gh pr view` or `gh pr list --state all`. Handle one found merged as Follow the PRs describes,
-  and leave it out.
+  `gh pr view`, or use the `gh pr list` result if you fetched it this turn. Handle one found
+  merged as Follow the PRs describes, and leave it out.
 - List only actions: review, merge, answer, or check. A PR that can't merge yet is status, so
   say it above the list ("P2 isn't ready to merge until the fix lands").
 - When there's nothing to do, leave out the heading and list and end with the line "No next
@@ -252,9 +275,11 @@ for the answer. T3 wakes this thread with a notice naming the PR thread and the 
 the question with `t3_pending_request` `read`, passing both.
 
 - A screenshot request: handle it as Helper sessions describes.
-- Settled by the plan, a standing approval, or an earlier decision: answer it and log it.
+- Settled by the plan, a standing approval, or an earlier decision (search `decisions.md`):
+  answer it and log it in `decisions.md`.
 - Otherwise mark the row `asking`, add it to "Waiting on the user", and ask. Pass the answer on
-  with `respond`, log it, and add a standing approval when the user says it applies more widely.
+  with `respond`, log it in `decisions.md`, and add a standing approval to the ledger when the
+  user says it applies more widely.
 
 Answer with `respond`. Key `answers` by each question's `id`, copied exactly as `read` returns
 it. The `id` is often the full question text, not its `header`, and a key that doesn't match
@@ -310,6 +335,11 @@ the file's contents to the generator. Write the generator's reply next to the re
 a question or a decline. The PR thread checks the reply against its diff and may ask again
 with a corrected request.
 
+Never open screenshot images, the generator's PNGs or the PR's, since each one stays in context
+and is sent again on every call until the next compaction. The reply file is text, and checking
+it is the PR thread's job. When the user wants to see the screenshots, link the PR's
+Screenshots table.
+
 Each screenshot round ties up the runner and delays every other PR's requests, so keep to one
 round per batch of changes. When the user sends feedback for a PR whose screenshot question is
 pending, fold it into that round:
@@ -340,8 +370,8 @@ conflicts. PR threads never watch. Never poll. On a wake:
 - **A review comment from a person**: no action. That's between the user and the reviewer. If
   the user brings one here, treat it as a request.
 - **A bot comment** (preview deployment status and links): ignore it.
-- **Closed without merging**: mark the row `dropped`, unlink it with `unlink_pull_request`, and
-  tell the user.
+- **Closed without merging**: mark the row `dropped`, move it to `archive.md`, unlink it with
+  `unlink_pull_request`, and tell the user.
 - **Watching stopped** after repeated comment-only wakes: call `watch_pull_request` again.
 
 T3 doesn't wake you when a PR merges. When the refresh at the start of a turn finds one, mark
@@ -349,7 +379,8 @@ the row `merged`, call `unwatch_pull_request`, and unlink it with `unlink_pull_r
 `unlink_pull_requests` with states merged and closed), so this thread lists only open PRs.
 Retarget each PR stacked on it with `gh pr edit <n> --base <branch>` onto the branch it merged
 into, unless GitHub already did, and send a fix round if that leaves a conflict.
-Then start any approved PR that was waiting on it.
+Then start any approved PR that was waiting on it, clear it from the depends-on of the rows
+that named it, and move its row to `archive.md`.
 
 **The ready check.** A PR stays a draft while its thread is building it, in a fix round, or
 waiting on screenshots. Run this check after each of its thread's reports and on each wake for
@@ -395,16 +426,17 @@ current body with `gh pr view --json body -q .body`, change only the affected bu
 
 ## 10. Status and merge order
 
-When the user asks for status, answer from the ledger and live `gh pr view` state as a table of
+When the user asks for status, answer from the ledger and this turn's refresh as a table of
 PR, link, status, and what each waits on, and offer `/pr-tracker` for a fuller page if it's
-installed. End with the user's next steps (see Ending each reply).
+installed. Add merged and dropped PRs from `archive.md` only when the user asks about them.
+End with the user's next steps (see Ending each reply).
 
 The recommended merge order puts dependencies first, then whatever conflicts least. Run
 `git merge-tree --write-tree origin/<a> origin/<b>` on each pair of open sibling branches. A
 non-zero exit means they conflict, so name the files.
 
-Merged PRs keep their worktrees. Ask before `wt rm`, batching the merged ones into one question,
-or point the user at `/wt:clean`.
+Merged PRs keep their worktrees. Ask before `wt rm`, batching the merged ones into one question
+with their worktree paths from `archive.md`, or point the user at `/wt:clean`.
 
 ## Stops
 
@@ -412,7 +444,8 @@ or point the user at `/wt:clean`.
   output.
 - A fix round finds the worktree on the wrong branch or with changes it didn't make. Stop that
   PR and ask. Don't clean it up.
-- The ledger is missing or doesn't match the PRs on GitHub. Rebuild it from `gh pr list
-  --author @me --json number,state,isDraft,headRefName` and the open PR threads, with draft PRs
-  as `pr-open` and the rest as `ready`. Show the user what you rebuilt, and continue once they
-  confirm.
+- The ledger is missing or doesn't match the PRs on GitHub. Rebuild it with open PRs only, from
+  `gh pr list --author @me --json number,state,isDraft,headRefName` and the open PR threads,
+  with draft PRs as `pr-open` and the rest as `ready`. Rows the old ledger had for merged or
+  closed PRs go to `archive.md`. Never rebuild `decisions.md`. Show the user what you rebuilt,
+  and continue once they confirm.

@@ -11,9 +11,11 @@ argument-hint: "[name]"
 Write `<container>/.wt` for the current repo. `wt new` refuses to create worktrees
 without it, and the custom T3 Code build reads it for the project name.
 
-**Authorization:** invoking this skill authorizes read-only `git` and `gh` commands, and
-writing `<container>/.wt` after the user confirms its contents. Nothing else: no edits
-inside `main/` or any worktree, no git config changes, no T3 changes without a separate yes.
+**Authorization:** invoking this skill authorizes read-only `git` and `gh` commands,
+writing `<container>/.wt` after the user confirms its contents, and setting the compaction
+window in `main/.claude/settings.local.json` after a separate yes. Nothing else: no other
+edits inside `main/` or any worktree, no git config changes, no T3 changes without a
+separate yes.
 
 ## 1. Find the container
 
@@ -88,3 +90,31 @@ sqlite3 ~/.t3/userdata/state.sqlite \
 If a project exists and its title differs from `name`, offer to rename it. On yes, run
 `t3 project rename <workspace root> <name>` if the `t3` CLI is available; otherwise tell the
 user to rename it in the project's settings. Never write to `state.sqlite` directly.
+
+## 5. Earlier compaction in main/
+
+Check whether sessions started in `main/` already compact early:
+
+```bash
+jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty' "$root/.claude/settings.local.json" 2>/dev/null
+```
+
+If it prints nothing, offer to set it to `200k`, and recommend yes. Sessions started in
+`main/`, which is where the coordinator runs, then compact at about 200k tokens instead of
+the model's full window, so each call of a long coordinator session sends far less. PR
+threads run in worktrees and aren't affected, and the coordinator keeps its state in its
+ledger, so compaction loses little.
+
+Before writing, check that git ignores the file with
+`git -C "$root" check-ignore -q .claude/settings.local.json`. If it doesn't, tell the user
+and don't write it. On yes, merge the key into the existing JSON, keeping every other key:
+
+```bash
+f="$root/.claude/settings.local.json"
+mkdir -p "$root/.claude"
+[ -s "$f" ] || echo '{}' > "$f"
+jq '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "200k"' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+```
+
+If `jq` fails on the existing file, remove `$f.tmp` and show the user the error. Sessions
+already running pick up the setting only after a restart.
