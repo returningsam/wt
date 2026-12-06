@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+# Usage: scripts/t3code-quota-patch --check|--apply|--enable-setting [--repo <path>] [--settings <path>]
+#
+# Checks or applies the minimal 3-file server/contracts quota-exposure patch in a t3code checkout
+# (porting agentUsageLimitsVisible + orchestrator_capabilities usage windows with kind,
+# windowDurationMins, and modelIds) and optionally enables agentUsageLimitsVisible in T3 settings.
+# Becomes a no-op once upstream merges agentUsageLimitsVisible + modelIds.
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+DEFAULT_REPO = Path.home() / "sync" / "personal_projects" / "coding" / "t3code" / "main"
+DEFAULT_SETTINGS = Path.home() / ".t3" / "userdata" / "settings.json"
+
+SETTINGS_FILE = "packages/contracts/src/settings.ts"
+MCP_CONTRACT_FILE = "packages/contracts/src/orchestratorMcp.ts"
+MCP_SERVICE_FILE = "apps/server/src/mcp/OrchestratorMcpService.ts"
+
+
+def check_repo(repo: Path) -> tuple[bool, list[str]]:
+    missing: list[str] = []
+    settings_path = repo / SETTINGS_FILE
+    contract_path = repo / MCP_CONTRACT_FILE
+    service_path = repo / MCP_SERVICE_FILE
+    for rel, path in ((SETTINGS_FILE, settings_path), (MCP_CONTRACT_FILE, contract_path), (MCP_SERVICE_FILE, service_path)):
+        if not path.exists():
+            return False, [f"missing file: {rel}"]
+
+    settings_text = settings_path.read_text(encoding="utf-8")
+    contract_text = contract_path.read_text(encoding="utf-8")
+    service_text = service_path.read_text(encoding="utf-8")
+
+    if "agentUsageLimitsVisible" not in settings_text:
+        missing.append(f"{SETTINGS_FILE}: agentUsageLimitsVisible")
+    if "leftPercent" not in contract_text or "modelIds" not in contract_text:
+        missing.append(f"{MCP_CONTRACT_FILE}: usage windows with leftPercent/modelIds")
+    if "agentUsageLimitsVisible" not in service_text or "usageWarning" not in service_text:
+        missing.append(f"{MCP_SERVICE_FILE}: agentUsageLimitsVisible/usageWarning")
+    return len(missing) == 0, missing
+
+
+def replace_once(text: str, target: str, replacement: str, label: str) -> str:
+    if replacement in text:
+        return text
+    count = text.count(target)
+    if count != 1:
+        raise RuntimeError(f"anchor mismatch for {label} (found {count} occurrences)")
+    return text.replace(target, replacement, 1)
+
+
+def apply_patch(repo: Path, dry_run: bool = False) -> list[str]:
+    changed: list[str] = []
+
+    # 1. packages/contracts/src/settings.ts
+    p_settings = repo / SETTINGS_FILE
+    orig = p_settings.read_text(encoding="utf-8")
+    text = orig
+    text = replace_once(
+        text,
+        "  snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n"
+        "  autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),",
+        "  snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n"
+        "  autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n"
+        "  /** Off keeps provider usage out of agent context. */\n"
+        "  agentUsageLimitsVisible: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),",
+        "ServerSettings.agentUsageLimitsVisible",
+    )
+    text = replace_once(
+        text,
+        "  autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),\n"
+        "  snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),",
+        "  autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),\n"
+        "  snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),\n"
+        "  agentUsageLimitsVisible: Schema.optionalKey(Schema.Boolean),",
+        "ServerSettingsPatch.agentUsageLimitsVisible",
+    )
+    if text != orig:
+        changed.append(SETTINGS_FILE)
+        if not dry_run:
+            p_settings.write_text(text, encoding="utf-8")
+
+    # 2. packages/contracts/src/orchestratorMcp.ts
+    p_contract = repo / MCP_CONTRACT_FILE
+    orig = p_contract.read_text(encoding="utf-8")
+    text = orig
+    text = replace_once(
+        text,
+        "  next: Schema.optional(OrchestratorMcpRunningTaskNext),\n"
+        "});\n"
+        "export type OrchestratorMcpDelegateTaskResult",
+        "  next: Schema.optional(OrchestratorMcpRunningTaskNext),\n"
+        "  usageWarning: Schema.optional(Schema.String),\n"
+        "});\n"
+        "export type OrchestratorMcpDelegateTaskResult",
+        "OrchestratorMcpDelegateTaskResult.usageWarning",
+    )
+    text = replace_once(
+        text,
+        "  runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),\n"
+        "  canRunChildTask: Schema.Boolean,",
+        "  runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),\n"
+        "  usage: Schema.optional(\n"
+        "    Schema.Struct({\n"
+        "      checkedAt: IsoDateTime,\n"
+        "      windows: Schema.Array(\n"
+        "        Schema.Struct({\n"
+        "          label: Schema.String,\n"
+        '          kind: Schema.optional(Schema.Literals(["session", "weekly", "monthly", "other"])),\n'
+        "          leftPercent: NonNegativeInt,\n"
+        "          resetsAt: Schema.optional(IsoDateTime),\n"
+        "          windowDurationMins: Schema.optional(NonNegativeInt),\n"
+        "          modelIds: Schema.optional(Schema.Array(Schema.String)),\n"
+        "        }),\n"
+        "      ),\n"
+        "    }).annotate({\n"
+        '      description: "Subscription usage left. 0 means used up until `resetsAt`.",\n'
+        "    }),\n"
+        "  ),\n"
+        "  canRunChildTask: Schema.Boolean,",
+        "OrchestratorMcpProviderCapability.usage",
+    )
+    if text != orig:
+        changed.append(MCP_CONTRACT_FILE)
+        if not dry_run:
+            p_contract.write_text(text, encoding="utf-8")
+
+    # 3. apps/server/src/mcp/OrchestratorMcpService.ts
+    p_service = repo / MCP_SERVICE_FILE
+    orig = p_service.read_text(encoding="utf-8")
+    text = orig
+    text = replace_once(
+        text,
+        'import { formatThreadLink } from "@t3tools/shared/threadLinks";',
+        'import { formatThreadLink } from "@t3tools/shared/threadLinks";\n'
+        'import { exhaustedUsageWindow, remainingPercent } from "@t3tools/shared/usageLimits";',
+        "OrchestratorMcpService usageLimits import",
+    )
+    text = replace_once(
+        text,
+        "function providerConstraints(",
+        "/** Readings can lag a reset, so a used-up window warns but never blocks delegation. */\n"
+        "function usageWarning(provider: ServerProvider | undefined, now: number, model: string | null) {\n"
+        "  const window = exhaustedUsageWindow(provider, now, model ?? undefined);\n"
+        "  if (provider === undefined || window === undefined) return undefined;\n"
+        '  return `${provider.instanceId} has used up its ${window.label} limit${window.resetsAt === undefined ? "" : ` until ${window.resetsAt}`}. Its tasks can stop until it resets.`;\n'
+        "}\n\n"
+        "function providerConstraints(",
+        "OrchestratorMcpService usageWarning helper",
+    )
+    text = replace_once(
+        text,
+        "  const loadProviders = providerRegistry.getProviders;",
+        "  const loadProviders = providerRegistry.getProviders;\n"
+        "  const agentUsageLimitsVisible = serverSettings.getSettings.pipe(\n"
+        "    Effect.map((settings) => settings.agentUsageLimitsVisible),\n"
+        "    Effect.orElseSucceed(() => false),\n"
+        "  );",
+        "OrchestratorMcpService agentUsageLimitsVisible",
+    )
+    text = replace_once(
+        text,
+        "            ...(provider.supportedRuntimeModes === undefined ||\n"
+        "            provider.supportedRuntimeModes.length === 0\n"
+        "              ? {}\n"
+        "              : { runtimeModes: [...provider.supportedRuntimeModes] }),\n"
+        "            canRunChildTask: constraints.length === 0,",
+        "            ...(provider.supportedRuntimeModes === undefined ||\n"
+        "            provider.supportedRuntimeModes.length === 0\n"
+        "              ? {}\n"
+        "              : { runtimeModes: [...provider.supportedRuntimeModes] }),\n"
+        "            ...(!settings.agentUsageLimitsVisible ||\n"
+        "            provider.usageLimits === undefined ||\n"
+        "            provider.usageLimits.windows.length === 0\n"
+        "              ? {}\n"
+        "              : {\n"
+        "                  usage: {\n"
+        "                    checkedAt: provider.usageLimits.checkedAt,\n"
+        "                    windows: provider.usageLimits.windows.map((window) => ({\n"
+        "                      label: window.label,\n"
+        "                      kind: window.kind,\n"
+        "                      leftPercent: remainingPercent(window),\n"
+        "                      ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),\n"
+        "                      ...(window.windowDurationMins === undefined\n"
+        "                        ? {}\n"
+        "                        : { windowDurationMins: window.windowDurationMins }),\n"
+        "                      ...(window.modelIds === undefined || window.modelIds.length === 0\n"
+        "                        ? {}\n"
+        "                        : { modelIds: [...window.modelIds] }),\n"
+        "                    })),\n"
+        "                  },\n"
+        "                }),\n"
+        "            canRunChildTask: constraints.length === 0,",
+        "OrchestratorMcpService capabilities usage projection",
+    )
+    text = replace_once(
+        text,
+        "          const taskId = taskEvent.event.payload.id;\n"
+        "          const childThreadId = taskEvent.event.payload.childThreadId;",
+        "          const taskId = taskEvent.event.payload.id;\n"
+        "          const { providerInstanceId: taskInstanceId, model: taskModel } = taskEvent.event.payload;\n"
+        "          const childThreadId = taskEvent.event.payload.childThreadId;",
+        "OrchestratorMcpService delegateTask taskInstanceId",
+    )
+    text = replace_once(
+        text,
+        '          return yield* input.mode === "wait"\n'
+        "            ? awaitTask(scope, taskId, key, input.timeoutMs, restore)\n"
+        "            : restore(readTask(scope, taskId, false, true));",
+        "          const warning = (yield* agentUsageLimitsVisible)\n"
+        "            ? usageWarning(\n"
+        "                (yield* loadProviders).find((provider) => provider.instanceId === taskInstanceId),\n"
+        "                yield* Clock.currentTimeMillis,\n"
+        "                taskModel,\n"
+        "              )\n"
+        "            : undefined;\n"
+        '          const taskResult = yield* input.mode === "wait"\n'
+        "            ? awaitTask(scope, taskId, key, input.timeoutMs, restore)\n"
+        "            : restore(readTask(scope, taskId, false, true));\n"
+        "          return warning === undefined ? taskResult : { ...taskResult, usageWarning: warning };",
+        "OrchestratorMcpService delegateTask usageWarning",
+    )
+    if text != orig:
+        changed.append(MCP_SERVICE_FILE)
+        if not dry_run:
+            p_service.write_text(text, encoding="utf-8")
+
+    return changed
+
+
+def enable_setting(settings_path: Path, dry_run: bool = False) -> bool:
+    if settings_path.exists():
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise RuntimeError(f"{settings_path} does not contain a JSON object")
+    else:
+        data = {}
+    if data.get("agentUsageLimitsVisible") is True:
+        return False
+    data["agentUsageLimitsVisible"] = True
+    if not dry_run:
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = settings_path.with_suffix(settings_path.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(settings_path)
+    return True
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Check or apply minimal T3 Code quota exposure patch.")
+    parser.add_argument("--repo", type=Path, default=DEFAULT_REPO)
+    parser.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--enable-setting", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+
+    if not (args.check or args.apply or args.enable_setting):
+        parser.error("specify at least one of --check, --apply, or --enable-setting")
+
+    if args.check:
+        ok, missing = check_repo(args.repo)
+        if ok:
+            print(f"t3code quota support already present in {args.repo}")
+            return 0
+        print(f"t3code quota support missing in {args.repo}:")
+        for item in missing:
+            print(f"  - {item}")
+        return 10
+
+    if args.apply:
+        ok, _ = check_repo(args.repo)
+        if ok:
+            print(f"t3code quota support already present in {args.repo}; no patch needed")
+        else:
+            changed = apply_patch(args.repo, dry_run=args.dry_run)
+            prefix = "[dry-run] Would patch" if args.dry_run else "Patched"
+            print(f"{prefix} {len(changed)} file(s) in {args.repo}:")
+            for rel in changed:
+                print(f"  - {rel}")
+
+    if args.enable_setting:
+        updated = enable_setting(args.settings, dry_run=args.dry_run)
+        if updated:
+            prefix = "[dry-run] Would set" if args.dry_run else "Set"
+            print(f"{prefix} agentUsageLimitsVisible=true in {args.settings}")
+        else:
+            print(f"agentUsageLimitsVisible is already true in {args.settings}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+# Usage: wt metrics <log|report|path> [args...]
+#
+# Local outcome tracking for /wt:coordinate, /wt:pr, and /wt:herd-review.
+# Stores append-only JSONL under ${WT_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/wt}/metrics.jsonl.
+#
+#   wt metrics log <dispatch|review|pr_outcome> [--json '<obj>' | --file <path> | -]
+#   wt metrics report [--days <N>] [--repo <name>] [--json]
+#   wt metrics path
+
+import argparse
+import collections
+import datetime
+import fcntl
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+EVENT_TYPES = ("dispatch", "review", "pr_outcome")
+
+
+def state_dir() -> Path:
+    override = os.environ.get("WT_STATE_DIR")
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get("XDG_STATE_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
+    return base / "wt"
+
+
+def metrics_file() -> Path:
+    return state_dir() / "metrics.jsonl"
+
+
+def now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_ts(raw: Any) -> datetime.datetime | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def load_payload(args: argparse.Namespace) -> dict[str, Any]:
+    if args.json is not None:
+        raw = args.json
+    elif args.file is not None:
+        raw = Path(args.file).read_text(encoding="utf-8")
+    else:
+        raw = sys.stdin.read()
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"wt metrics log: invalid JSON: {exc}") from exc
+    if not isinstance(obj, dict):
+        raise SystemExit("wt metrics log: payload must be a JSON object")
+    return obj
+
+
+def cmd_log(args: argparse.Namespace) -> int:
+    payload = load_payload(args)
+    payload["type"] = args.event_type
+    payload.setdefault("ts", now_iso())
+
+    target = metrics_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = target.parent / "metrics.lock"
+    line = json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n"
+
+    with lock_path.open("a+", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        try:
+            with target.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+                handle.flush()
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+    return 0
+
+
+def read_events(days: int, repo: str | None) -> list[dict[str, Any]]:
+    path = metrics_file()
+    if not path.exists():
+        return []
+    cutoff = None
+    if days > 0:
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+
+    events: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                ev = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if repo and ev.get("repo") != repo:
+                continue
+            if cutoff is not None:
+                ts = parse_ts(ev.get("ts"))
+                if ts is not None and ts < cutoff:
+                    continue
+            events.append(ev)
+    return events
+
+
+def min_headroom_for(ev: dict[str, Any]) -> float | None:
+    headroom = ev.get("headroom")
+    if not isinstance(headroom, dict) or not headroom:
+        return None
+    chosen_provider = ev.get("chosen_provider")
+    chosen_model = ev.get("chosen_model")
+    if chosen_provider and chosen_model:
+        key = f"{chosen_provider}:{chosen_model}"
+        entry = headroom.get(key)
+        if isinstance(entry, dict) and isinstance(entry.get("left"), (int, float)):
+            return float(entry["left"])
+        if isinstance(entry, (int, float)):
+            return float(entry)
+    values = []
+    for entry in headroom.values():
+        if isinstance(entry, dict) and isinstance(entry.get("left"), (int, float)):
+            values.append(float(entry["left"]))
+        elif isinstance(entry, (int, float)):
+            values.append(float(entry))
+    return min(values) if values else None
+
+
+def build_summary(events: list[dict[str, Any]], days: int, repo: str | None) -> dict[str, Any]:
+    dispatches = [e for e in events if e.get("type") == "dispatch"]
+    reviews = [e for e in events if e.get("type") == "review"]
+    outcomes = [e for e in events if e.get("type") == "pr_outcome"]
+
+    # 1. Routing & quota scorecard
+    routing_buckets: dict[tuple[str, str], dict[str, Any]] = {}
+    for ev in dispatches:
+        provider = str(ev.get("chosen_provider") or "unknown")
+        reason = str(ev.get("routing_reason") or "unknown")
+        bucket = routing_buckets.setdefault(
+            (provider, reason), {"provider": provider, "reason": reason, "count": 0, "headrooms": []}
+        )
+        bucket["count"] += 1
+        hr = min_headroom_for(ev)
+        if hr is not None:
+            bucket["headrooms"].append(hr)
+
+    routing_rows = []
+    for (_prov, _reason), b in sorted(routing_buckets.items()):
+        avg_hr = round(sum(b["headrooms"]) / len(b["headrooms"]), 1) if b["headrooms"] else None
+        routing_rows.append(
+            {
+                "provider": b["provider"],
+                "reason": b["reason"],
+                "count": b["count"],
+                "avg_headroom": avg_hr,
+            }
+        )
+
+    rate_limits_by_provider: collections.Counter[str] = collections.Counter()
+    harness_fallbacks: collections.Counter[str] = collections.Counter()
+
+    # 2. PR quality by (provider, model, effort)
+    pr_states: dict[tuple[str, str], dict[str, Any]] = {}
+    for ev in outcomes:
+        provider = str(ev.get("provider") or "unknown")
+        model = str(ev.get("implementer_model") or ev.get("model") or "unknown")
+        effort = str(ev.get("effort") or "unknown")
+        event_kind = str(ev.get("event") or "unknown")
+        if event_kind == "rate_limited":
+            rate_limits_by_provider[provider] += 1
+        for fb in ev.get("harness_fallbacks") or []:
+            if isinstance(fb, str) and fb:
+                harness_fallbacks[fb] += 1
+
+        pr_id = str(ev.get("pr_url") or ev.get("pr_key") or ev.get("ts") or "unknown")
+        key = (str(ev.get("repo") or ""), pr_id)
+        st = pr_states.setdefault(
+            key,
+            {
+                "provider": provider,
+                "model": model,
+                "effort": effort,
+                "events": set(),
+                "fix_rounds": 0,
+                "blocking_applied": 0,
+                "worth_fixing_applied": 0,
+            },
+        )
+        st["events"].add(event_kind)
+        if isinstance(ev.get("fix_rounds"), int):
+            st["fix_rounds"] = max(st["fix_rounds"], ev["fix_rounds"])
+        elif event_kind == "fix_round":
+            st["fix_rounds"] += 1
+        if isinstance(ev.get("review_blocking_applied"), int):
+            st["blocking_applied"] = max(st["blocking_applied"], ev["review_blocking_applied"])
+        if isinstance(ev.get("review_worth_fixing_applied"), int):
+            st["worth_fixing_applied"] = max(
+                st["worth_fixing_applied"], ev["review_worth_fixing_applied"]
+            )
+
+    pr_buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for st in pr_states.values():
+        k = (st["provider"], st["model"], st["effort"])
+        b = pr_buckets.setdefault(
+            k,
+            {
+                "provider": k[0],
+                "model": k[1],
+                "effort": k[2],
+                "prs": 0,
+                "opened": 0,
+                "merged": 0,
+                "stopped": 0,
+                "dropped": 0,
+                "rate_limited": 0,
+                "fix_rounds_total": 0,
+            },
+        )
+        b["prs"] += 1
+        evs = st["events"]
+        if "opened" in evs or "merged" in evs:
+            b["opened"] += 1
+        if "merged" in evs:
+            b["merged"] += 1
+        if "stopped" in evs:
+            b["stopped"] += 1
+        if "dropped" in evs:
+            b["dropped"] += 1
+        if "rate_limited" in evs:
+            b["rate_limited"] += 1
+        b["fix_rounds_total"] += st["fix_rounds"]
+
+    pr_rows = []
+    for _k, b in sorted(pr_buckets.items()):
+        pr_rows.append(
+            {
+                "provider": b["provider"],
+                "model": b["model"],
+                "effort": b["effort"],
+                "prs": b["prs"],
+                "opened": b["opened"],
+                "merged": b["merged"],
+                "stopped": b["stopped"],
+                "dropped": b["dropped"],
+                "rate_limited": b["rate_limited"],
+                "avg_fix_rounds": round(b["fix_rounds_total"] / b["prs"], 2) if b["prs"] else 0.0,
+            }
+        )
+
+    # 3. Review diversity scorecard
+    rev_buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+    mixed_count3_confirmed = 0
+    mixed_count3_non_impl_unique = 0
+    pi_local_runs = 0
+    pi_local_fallbacks = 0
+
+    for ev in reviews:
+        impl_family = ev.get("implementer_family")
+        is_mixed = bool(ev.get("mixed"))
+        reviewer_count = ev.get("reviewer_count") or 0
+        for r in ev.get("reviewers") or []:
+            if not isinstance(r, dict):
+                continue
+            family = str(r.get("family") or "unknown")
+            model = str(r.get("model") or "unknown")
+            lens = str(r.get("lens") or "unknown")
+            provider = str(r.get("provider") or "")
+            fallback = r.get("fallback")
+            if isinstance(fallback, str) and fallback:
+                harness_fallbacks[fallback] += 1
+
+            if provider == "pi-local" or family == "local" or (isinstance(fallback, str) and "pi_local" in fallback):
+                pi_local_runs += 1
+                if fallback:
+                    pi_local_fallbacks += 1
+
+            proposed = int(r.get("proposed") or 0)
+            blocking = int(r.get("blocking") or 0)
+            worth = int(r.get("worth_fixing") or 0)
+            rejected = int(r.get("rejected") or 0)
+            unique_confirmed = int(r.get("unique_confirmed") or 0)
+            confirmed = blocking + worth
+
+            b = rev_buckets.setdefault(
+                (family, model, lens),
+                {
+                    "family": family,
+                    "model": model,
+                    "lens": lens,
+                    "runs": 0,
+                    "proposed": 0,
+                    "blocking": 0,
+                    "worth_fixing": 0,
+                    "rejected": 0,
+                    "unique_confirmed": 0,
+                },
+            )
+            b["runs"] += 1
+            b["proposed"] += proposed
+            b["blocking"] += blocking
+            b["worth_fixing"] += worth
+            b["rejected"] += rejected
+            b["unique_confirmed"] += unique_confirmed
+
+            if is_mixed and reviewer_count == 3:
+                mixed_count3_confirmed += confirmed
+                if impl_family and family != impl_family and family != "local":
+                    mixed_count3_non_impl_unique += unique_confirmed
+
+    review_rows = []
+    for _k, b in sorted(rev_buckets.items()):
+        confirmed = b["blocking"] + b["worth_fixing"]
+        precision = round((confirmed / b["proposed"]) * 100, 1) if b["proposed"] > 0 else None
+        review_rows.append(
+            {
+                **b,
+                "confirmed": confirmed,
+                "precision_pct": precision,
+            }
+        )
+
+    # 4. Tuning signals
+    signals: list[str] = []
+    for prov, cnt in sorted(rate_limits_by_provider.items()):
+        signals.append(
+            f"{prov} hit {cnt} rate_limited event(s): consider raising its hard floor above 15% or lowering the 25-point spill gap."
+        )
+    if mixed_count3_confirmed >= 10:
+        share = round((mixed_count3_non_impl_unique / mixed_count3_confirmed) * 100, 1)
+        if share >= 25.0:
+            signals.append(
+                f"Non-implementer families produced {share}% of confirmed catches on 3-reviewer runs ({mixed_count3_non_impl_unique}/{mixed_count3_confirmed}): consider testing mixed reviews at count=2."
+            )
+    for row in review_rows:
+        if row["proposed"] >= 10 and row["precision_pct"] is not None and row["precision_pct"] < 35.0:
+            signals.append(
+                f"{row['family']}/{row['model']} on lens '{row['lens']}' has {row['precision_pct']}% precision ({row['confirmed']}/{row['proposed']}): tighten the lens prompt or adjust the model tier."
+            )
+    if pi_local_runs >= 5:
+        fb_rate = round((pi_local_fallbacks / pi_local_runs) * 100, 1)
+        if fb_rate > 20.0:
+            signals.append(
+                f"pi-local fallback rate is {fb_rate}% ({pi_local_fallbacks}/{pi_local_runs}): consider lowering the 300-line small-diff cutoff."
+            )
+    for fb, cnt in harness_fallbacks.most_common():
+        if cnt >= 2:
+            signals.append(f"Recurring fallback '{fb}' occurred {cnt} time(s): investigate the provider-agnostic skill gap.")
+
+    return {
+        "window_days": days,
+        "repo": repo,
+        "counts": {
+            "dispatches": len(dispatches),
+            "reviews": len(reviews),
+            "pr_outcomes": len(outcomes),
+        },
+        "routing": routing_rows,
+        "rate_limits_by_provider": dict(rate_limits_by_provider),
+        "pr_quality": pr_rows,
+        "review_diversity": review_rows,
+        "mixed_count3": {
+            "confirmed": mixed_count3_confirmed,
+            "non_implementer_unique": mixed_count3_non_impl_unique,
+            "non_implementer_unique_pct": (
+                round((mixed_count3_non_impl_unique / mixed_count3_confirmed) * 100, 1)
+                if mixed_count3_confirmed > 0
+                else None
+            ),
+        },
+        "pi_local": {
+            "runs": pi_local_runs,
+            "fallbacks": pi_local_fallbacks,
+            "fallback_pct": round((pi_local_fallbacks / pi_local_runs) * 100, 1) if pi_local_runs > 0 else None,
+        },
+        "harness_fallbacks": dict(harness_fallbacks),
+        "signals": signals,
+    }
+
+
+def format_table(headers: list[str], rows: list[list[str]]) -> str:
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], len(cell))
+    fmt = "  ".join(f"{{:<{w}}}" for w in widths)
+    out = [fmt.format(*headers), fmt.format(*["-" * w for w in widths])]
+    for row in rows:
+        out.append(fmt.format(*row))
+    return "\n".join(out)
+
+
+def render_text(summary: dict[str, Any]) -> str:
+    scope = f"last {summary['window_days']}d" if summary["window_days"] > 0 else "all time"
+    if summary["repo"]:
+        scope += f", repo={summary['repo']}"
+    counts = summary["counts"]
+    lines = [
+        f"wt metrics report ({scope})",
+        f"Events: {counts['dispatches']} dispatches, {counts['reviews']} reviews, {counts['pr_outcomes']} PR outcomes",
+        "",
+    ]
+
+    lines.append("1. Routing and quota")
+    if summary["routing"]:
+        rows = [
+            [
+                r["provider"],
+                r["reason"],
+                str(r["count"]),
+                f"{r['avg_headroom']}%" if r["avg_headroom"] is not None else "n/a",
+                str(summary["rate_limits_by_provider"].get(r["provider"], 0)),
+            ]
+            for r in summary["routing"]
+        ]
+        lines.append(format_table(["Provider", "Reason", "Dispatches", "Avg left", "Rate limits"], rows))
+    else:
+        lines.append("  No dispatch events recorded.")
+    lines.append("")
+
+    lines.append("2. PR quality by provider/model/effort")
+    if summary["pr_quality"]:
+        rows = [
+            [
+                r["provider"],
+                r["model"],
+                r["effort"],
+                str(r["prs"]),
+                str(r["opened"]),
+                str(r["merged"]),
+                str(r["stopped"]),
+                str(r["rate_limited"]),
+                str(r["avg_fix_rounds"]),
+            ]
+            for r in summary["pr_quality"]
+        ]
+        lines.append(
+            format_table(
+                ["Provider", "Model", "Effort", "PRs", "Opened", "Merged", "Stopped", "429s", "Avg fixes"],
+                rows,
+            )
+        )
+    else:
+        lines.append("  No PR outcome events recorded.")
+    lines.append("")
+
+    lines.append("3. Review diversity by family/model/lens")
+    if summary["review_diversity"]:
+        rows = [
+            [
+                r["family"],
+                r["model"],
+                r["lens"],
+                str(r["runs"]),
+                str(r["proposed"]),
+                str(r["blocking"]),
+                str(r["worth_fixing"]),
+                str(r["rejected"]),
+                f"{r['precision_pct']}%" if r["precision_pct"] is not None else "n/a",
+                str(r["unique_confirmed"]),
+            ]
+            for r in summary["review_diversity"]
+        ]
+        lines.append(
+            format_table(
+                ["Family", "Model", "Lens", "Runs", "Prop", "Block", "Fix", "Rej", "Prec", "Unique"],
+                rows,
+            )
+        )
+        mc3 = summary["mixed_count3"]
+        if mc3["confirmed"] > 0:
+            lines.append(
+                f"  Mixed 3-reviewer non-implementer unique catch share: {mc3['non_implementer_unique_pct']}% ({mc3['non_implementer_unique']}/{mc3['confirmed']})"
+            )
+        pl = summary["pi_local"]
+        if pl["runs"] > 0:
+            lines.append(f"  pi-local fallback rate: {pl['fallback_pct']}% ({pl['fallbacks']}/{pl['runs']})")
+    else:
+        lines.append("  No review events recorded.")
+    lines.append("")
+
+    lines.append("4. Tuning signals")
+    if summary["signals"]:
+        for sig in summary["signals"]:
+            lines.append(f"  - {sig}")
+    else:
+        lines.append("  No thresholds triggered yet.")
+    return "\n".join(lines)
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    events = read_events(args.days, args.repo)
+    summary = build_summary(events, args.days, args.repo)
+    if args.json:
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    else:
+        print(render_text(summary))
+    return 0
+
+
+def cmd_path(_args: argparse.Namespace) -> int:
+    print(metrics_file())
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="wt metrics")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_log = sub.add_parser("log", help="append one metric event")
+    p_log.add_argument("event_type", choices=EVENT_TYPES)
+    src = p_log.add_mutually_exclusive_group()
+    src.add_argument("--json", help="JSON object payload")
+    src.add_argument("--file", help="path to JSON payload file")
+    p_log.set_defaults(func=cmd_log)
+
+    p_rep = sub.add_parser("report", help="summarize recorded outcomes")
+    p_rep.add_argument("--days", type=int, default=30, help="window in days (0 = all time)")
+    p_rep.add_argument("--repo", help="filter to one repo name")
+    p_rep.add_argument("--json", action="store_true", help="output JSON summary")
+    p_rep.set_defaults(func=cmd_report)
+
+    p_path = sub.add_parser("path", help="print metrics.jsonl path")
+    p_path.set_defaults(func=cmd_path)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

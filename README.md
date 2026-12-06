@@ -74,6 +74,14 @@ export PATH="$HOME/.claude/plugins/marketplaces/wt/bin:$PATH"
   priority, for captures whose frame timing needs it. When the lock is taken, it prints one line
   on stderr, naming the holder's repo, branch, and command when another `wt heavy` holds it, then
   waits. It exits with the command's status, or 2 on a usage error.
+- `wt metrics <log|report|path> [...]`: records append-only JSONL outcomes in
+  `~/.local/state/wt/metrics.jsonl` (`dispatch`, `review`, `pr_outcome`) and summarizes routing
+  headroom, PR quality by model, mixed-review precision and unique catch rates, and tuning
+  signals.
+- `wt install [--claude] [--antigravity] [--dotfiles] [--t3code [path]] [--apply-t3code] [--all] [--dry-run]`:
+  single deploy script for updating Claude Code, building and validating `~/.gemini/config/plugins/wt`
+  from canonical skills and prompts, bumping the dotfiles submodule, and checking or applying
+  the minimal T3 Code quota-exposure patch.
 
   The command gets `HEAVY_JOBS_LOCKED=1`. When that's already set, an ancestor holds the lock,
   so `wt heavy` runs the command directly. A repo's own hook can take the same lock with
@@ -93,7 +101,12 @@ arguments lists the commands.
 Before 0.8.0 these were separate scripts named `wt-new` and `wt-rm`. In 0.8.0,
 `wt migrate` was `wt new --migrate`.
 
-## Claude integration
+## Agent integration
+
+`wt` is the single source of truth for skills, canonical agent prompts (`agents/prompts/`),
+routing and quota rules (`references/model-routing.md`), and outcome metrics (`wt metrics`).
+`scripts/build-agents` generates provider-specific agent wrappers for Claude Code and
+Antigravity CLI from those canonical prompts, and `wt install` deploys them.
 
 `WorktreeCreate` and `WorktreeRemove` hooks route `claude --worktree` and worktree-isolated
 subagents through `wt new` and `wt rm`, so agent worktrees land in the same layout.
@@ -104,12 +117,17 @@ A `SessionStart` hook adds the session's repo to the registry, and runs the plug
 and prints nothing into the session.
 
 The `pr` skill (`/wt:pr`) implements an issue in a worktree (a bug fix, a feature, anything a
-PR can resolve), runs independent reviews over it, then opens an assigned PR from `wt/<branch>`
-to `origin/<branch>`. It hands the implementation to one of the plugin's `implementer-*`
-agents, all on Opus, picking `medium`, `high`, or `xhigh` effort from how hard the work looks.
+PR can resolve), runs independent reviews via `/wt:herd-review`, then opens an assigned PR from
+`wt/<branch>` to `origin/<branch>`. It hands implementation to an implementer on the session's
+own provider, picking `medium`, `high`, or `xhigh` effort from how hard the work looks.
 When the change touches rendered code, it sends the repo's screenshot generator a request that
 marks each screen as one that changes or one to check only, starting that generator's T3
 thread if none exists. For a change that shouldn't look different, the request is check-only.
+
+The `herd-review` skill (`/wt:herd-review`) sizes a review from 1 to 5 read-only lenses, mixes
+top-tier model families on 3+ and risk-flag reviews (inverting Lens 1 against the implementer's
+family), uses `pi-local` for small Lens 3 convention checks, triages findings against the code,
+and logs per-lens precision and unique catches via `wt metrics`.
 
 The `shots` skill (`/wt:shots`) runs in that generator session, one per repo. It captures the
 before and after states of a PR on its own `shots-runner` worktree and dev servers, so your

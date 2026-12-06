@@ -12,6 +12,8 @@
 #                                    PR screenshot rows from before/after PNGs
 #   shots-attach <pr-url> <dir>      upload <dir>/body.md's screenshots and publish it
 #   heavy [--fg] [--] <command...>   run a heavy job one at a time, at low priority
+#   metrics <log|report|path> [...]  record and summarize routing, review, and PR outcomes
+#   install [flags...]               deploy wt to Claude Code, Antigravity CLI, dotfiles, or t3code
 
 self=$0:A
 usage() { sed -n '2,/^$/s/^# \{0,1\}//p' $self }

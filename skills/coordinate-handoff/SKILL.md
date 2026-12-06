@@ -35,9 +35,10 @@ ID as `currentThreadId`, and its row gives the title. If the title starts with `
 
 - The title is `Coordinator: <name>`.
 - `<container>/.coordinator/ledger.md` exists. Take `<owner>/<repo>` from its header.
-- This session runs the installed plugin: `version` in `<base>/../../.claude-plugin/plugin.json`
-  matches wt's version in `claude plugin list`. If they differ, this session loaded an older
-  plugin. Tell the user to restart this thread and run /wt:coordinate-handoff again.
+- Record the installed wt version from `<base>/../../.claude-plugin/plugin.json` (or
+  `<base>/../../plugin.json` when present). On Claude Code, verify that `version` matches wt's
+  version in `claude plugin list`; if they differ, this session loaded an older plugin, so tell
+  the user to restart this thread and run `/wt:coordinate-handoff` again.
 
 ## 2. Bring the ledger current
 
@@ -123,8 +124,8 @@ here.
 
 ## Stops
 
-- The title isn't `Coordinator: <name>`, the ledger is missing, or the plugin versions differ
-  (see Check the role).
+- The title isn't `Coordinator: <name>`, the ledger is missing, or (on Claude Code) the plugin
+  versions differ (see Check the role).
 - The refresh's `gh` call fails for a reason a retry won't fix. Stop before releasing anything,
   and report the actual output.
 - `t3_thread_launch` fails after the retry and no new coordinator thread exists. Undo as Start
