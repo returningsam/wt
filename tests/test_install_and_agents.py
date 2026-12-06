@@ -35,8 +35,9 @@ class InstallAndAgentsTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
             manifest = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["name"], "wt")
-            self.assertTrue((plugin_dir / "skills").is_symlink())
-            self.assertTrue((plugin_dir / "references").is_symlink())
+            self.assertTrue((plugin_dir / "skills").is_dir())
+            self.assertTrue((plugin_dir / "references" / "prompts" / "implementer.md").is_file())
+            self.assertTrue((plugin_dir / "references" / "prompts" / "reviewer.md").is_file())
             agents = sorted(p.name for p in (plugin_dir / "agents").glob("*.md"))
             self.assertEqual(
                 agents,

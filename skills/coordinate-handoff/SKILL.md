@@ -42,11 +42,12 @@ ID as `currentThreadId`, and its row gives the title. If the title starts with `
 
 ## 2. Bring the ledger current
 
-Read the installed /wt:coordinate's The ledger and PR threads' messages sections. Run the
-turn-start routine they describe, the PR refresh and the liveness check, but only to update the
-ledger. Anything it would send a PR thread, answer, or ask the user goes in the handoff note
-instead. Don't act on a merge or close the refresh finds, and leave that row's status as it
-was, so the new coordinator's own refresh handles it under Follow the PRs.
+Read the installed `/wt:coordinate`'s `The ledger` section (`<base>/../coordinate/SKILL.md`)
+and `The liveness check` section (`<base>/../coordinate/references/helpers-and-liveness.md`).
+Run the turn-start routine they describe, the PR refresh and the liveness check, but only to
+update the ledger. Anything it would send a PR thread, answer, or ask the user goes in the
+handoff note instead. Don't act on a merge or close the refresh finds, and leave that row's
+status as it was, so the new coordinator's own refresh handles it under Follow the PRs.
 
 Then write the ledger in the format The ledger gives, rewriting what an older version wrote:
 the header's `Coordinator thread:` line names this thread, and each row has its PR thread's ID
@@ -96,8 +97,9 @@ If it still fails, search with `t3_thread_search` for a thread titled `Coordinat
 other than this one, skipping archived threads. If one exists, the launch worked, so carry on
 with it. Otherwise undo the handoff, which resumes this thread's role: rename it back to
 `Coordinator: <name>`, link and watch each open PR again, recreate the scheduled check as
-/wt:coordinate's The scheduled check says if any row owes a report, delete `handoff.md`, and
-report the error. A later attempt gets a new `clientRequestId`.
+`<base>/../coordinate/references/helpers-and-liveness.md`'s `The scheduled check` says if any
+row owes a report, delete `handoff.md`, and report the error. A later attempt gets a new
+`clientRequestId`.
 
 Once the new thread exists, set the ledger header's `Coordinator thread:` line to its ID with
 `sed -i ''` on that one line, since the new coordinator may already be writing the ledger. Tell

@@ -2,14 +2,16 @@
 # Usage: scripts/build-agents [--target claude|antigravity] [--out <dir>] [--check]
 #
 # Generates provider-specific native agent wrappers from the two canonical prompt bodies
-# under agents/prompts/ so instructions never drift across harnesses.
+# under references/prompts/ so instructions never drift across harnesses.
+
+from __future__ import annotations
 
 import argparse
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROMPTS_DIR = ROOT / "agents" / "prompts"
+PROMPTS_DIR = ROOT / "references" / "prompts"
 
 AGENTS = [
     {

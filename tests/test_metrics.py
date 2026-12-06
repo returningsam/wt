@@ -173,6 +173,64 @@ class MetricsCliTest(unittest.TestCase):
         self.assertTrue(any("pi-local fallback rate is 40.0%" in s for s in data["signals"]))
         self.assertTrue(any("pi_local_timeout" in s for s in data["signals"]))
 
+    def test_resilient_to_malformed_values_dash_stdin_and_pr_key_folding(self) -> None:
+        # '-' stdin arg works and malformed numeric/fallback fields do not crash report.
+        res = self.run_wt(
+            "metrics",
+            "log",
+            "review",
+            "-",
+            input_text=json.dumps(
+                {
+                    "repo": "demo",
+                    "target": "t",
+                    "reviewers": [{"lens": "correctness", "proposed": "n/a", "blocking": None}],
+                }
+            ),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        # Pre-PR rate_limited (pr_key only) folds into later opened PR with pr_url.
+        self.run_wt(
+            "metrics",
+            "log",
+            "pr_outcome",
+            "--json",
+            json.dumps(
+                {
+                    "repo": "demo",
+                    "pr_key": "P1",
+                    "provider": "claudeAgent",
+                    "event": "rate_limited",
+                    "harness_fallbacks": "not-a-list",
+                }
+            ),
+        )
+        self.run_wt(
+            "metrics",
+            "log",
+            "pr_outcome",
+            "--json",
+            json.dumps(
+                {
+                    "repo": "demo",
+                    "pr_key": "P1",
+                    "pr_url": "https://github.com/org/demo/pull/9",
+                    "provider": "claudeAgent",
+                    "model": "claude-opus-5-5",
+                    "effort": "high",
+                    "event": "opened",
+                }
+            ),
+        )
+        rep = self.run_wt("metrics", "report", "--repo", "demo", "--json")
+        self.assertEqual(rep.returncode, 0, rep.stderr)
+        data = json.loads(rep.stdout)
+        self.assertEqual(len(data["pr_quality"]), 1)
+        self.assertEqual(data["pr_quality"][0]["prs"], 1)
+        self.assertEqual(data["pr_quality"][0]["rate_limited"], 1)
+        self.assertEqual(data["harness_fallbacks"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

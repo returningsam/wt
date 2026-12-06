@@ -8,6 +8,8 @@
 #   wt metrics report [--days <N>] [--repo <name>] [--json]
 #   wt metrics path
 
+from __future__ import annotations
+
 import argparse
 import collections
 import datetime
@@ -142,6 +144,20 @@ def min_headroom_for(ev: dict[str, Any]) -> float | None:
     return min(values) if values else None
 
 
+def safe_int(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isdigit():
+            return int(stripped)
+    return 0
+
+
 def build_summary(events: list[dict[str, Any]], days: int, repo: str | None) -> dict[str, Any]:
     dispatches = [e for e in events if e.get("type") == "dispatch"]
     reviews = [e for e in events if e.get("type") == "review"]
@@ -177,6 +193,7 @@ def build_summary(events: list[dict[str, Any]], days: int, repo: str | None) -> 
 
     # 2. PR quality by (provider, model, effort)
     pr_states: dict[tuple[str, str], dict[str, Any]] = {}
+    key_to_canonical: dict[tuple[str, str], tuple[str, str]] = {}
     for ev in outcomes:
         provider = str(ev.get("provider") or "unknown")
         model = str(ev.get("implementer_model") or ev.get("model") or "unknown")
@@ -184,12 +201,40 @@ def build_summary(events: list[dict[str, Any]], days: int, repo: str | None) -> 
         event_kind = str(ev.get("event") or "unknown")
         if event_kind == "rate_limited":
             rate_limits_by_provider[provider] += 1
-        for fb in ev.get("harness_fallbacks") or []:
-            if isinstance(fb, str) and fb:
-                harness_fallbacks[fb] += 1
+        raw_fallbacks = ev.get("harness_fallbacks")
+        if isinstance(raw_fallbacks, list):
+            for fb in raw_fallbacks:
+                if isinstance(fb, str) and fb:
+                    harness_fallbacks[fb] += 1
 
-        pr_id = str(ev.get("pr_url") or ev.get("pr_key") or ev.get("ts") or "unknown")
-        key = (str(ev.get("repo") or ""), pr_id)
+        repo_name = str(ev.get("repo") or "")
+        pr_thread_id = str(ev.get("pr_thread_id") or "")
+        pr_url = str(ev.get("pr_url") or "")
+        pr_key = str(ev.get("pr_key") or "")
+        if pr_thread_id:
+            key = (repo_name, f"thread:{pr_thread_id}")
+        elif pr_url:
+            key = (repo_name, pr_url)
+            if pr_key and (repo_name, f"key:{pr_key}") in pr_states:
+                prior = pr_states.pop((repo_name, f"key:{pr_key}"))
+                key_to_canonical[(repo_name, f"key:{pr_key}")] = key
+                existing = pr_states.get(key)
+                if existing is None:
+                    pr_states[key] = prior
+                else:
+                    existing["events"].update(prior["events"])
+                    existing["fix_rounds"] = max(existing["fix_rounds"], prior["fix_rounds"])
+                    existing["blocking_applied"] = max(
+                        existing["blocking_applied"], prior["blocking_applied"]
+                    )
+                    existing["worth_fixing_applied"] = max(
+                        existing["worth_fixing_applied"], prior["worth_fixing_applied"]
+                    )
+        elif pr_key:
+            key = key_to_canonical.get((repo_name, f"key:{pr_key}"), (repo_name, f"key:{pr_key}"))
+        else:
+            key = (repo_name, str(ev.get("ts") or "unknown"))
+
         st = pr_states.setdefault(
             key,
             {
@@ -202,6 +247,10 @@ def build_summary(events: list[dict[str, Any]], days: int, repo: str | None) -> 
                 "worth_fixing_applied": 0,
             },
         )
+        if st["model"] == "unknown" and model != "unknown":
+            st["model"] = model
+        if st["effort"] == "unknown" and effort != "unknown":
+            st["effort"] = effort
         st["events"].add(event_kind)
         if isinstance(ev.get("fix_rounds"), int):
             st["fix_rounds"] = max(st["fix_rounds"], ev["fix_rounds"])
@@ -290,11 +339,11 @@ def build_summary(events: list[dict[str, Any]], days: int, repo: str | None) -> 
                 if fallback:
                     pi_local_fallbacks += 1
 
-            proposed = int(r.get("proposed") or 0)
-            blocking = int(r.get("blocking") or 0)
-            worth = int(r.get("worth_fixing") or 0)
-            rejected = int(r.get("rejected") or 0)
-            unique_confirmed = int(r.get("unique_confirmed") or 0)
+            proposed = safe_int(r.get("proposed"))
+            blocking = safe_int(r.get("blocking"))
+            worth = safe_int(r.get("worth_fixing"))
+            rejected = safe_int(r.get("rejected"))
+            unique_confirmed = safe_int(r.get("unique_confirmed"))
             confirmed = blocking + worth
 
             b = rev_buckets.setdefault(
@@ -524,6 +573,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_log = sub.add_parser("log", help="append one metric event")
     p_log.add_argument("event_type", choices=EVENT_TYPES)
+    p_log.add_argument("stdin_dash", nargs="?", choices=("-",), help="read payload from stdin")
     src = p_log.add_mutually_exclusive_group()
     src.add_argument("--json", help="JSON object payload")
     src.add_argument("--file", help="path to JSON payload file")

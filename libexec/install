@@ -71,6 +71,7 @@ description=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["d
 # 1. Dotfiles submodule bump and legacy duplicate cleanup
 if (( do_dotfiles )); then
   sub=$dotfiles_dir/claude/plugins/wt
+  pruned_any=0
   if [[ -d $sub/.git || -f $sub/.git ]]; then
     run git -C "$sub" checkout -q main
     run git -C "$sub" pull -q --ff-only
@@ -90,6 +91,7 @@ if (( do_dotfiles )); then
       for item in "${legacy[@]}"; do
         if [[ -e $item || -L $item ]]; then
           run rm -rf "$item"
+          pruned_any=1
         fi
       done
       for adir in "$dotfiles_dir/claude/agents" "$dotfiles_dir/gemini/agents"; do
@@ -100,6 +102,9 @@ if (( do_dotfiles )); then
       sub_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$sub/.claude-plugin/plugin.json")
       git -C "$dotfiles_dir" commit -q -m "bump wt submodule to $sub_version" -- claude/plugins/wt
       print -- "Committed wt submodule bump to $sub_version in $dotfiles_dir (not pushed)."
+    fi
+    if (( !dry_run && pruned_any )); then
+      print -- "Pruned legacy duplicate skill/agent files in $dotfiles_dir; review and commit with git -C $dotfiles_dir status."
     fi
   else
     print -u2 -- "wt install: skipping --dotfiles ($sub not found)"
@@ -136,8 +141,14 @@ with open(out, "w", encoding="utf-8") as f:
 ' "$agy_plugin_dir/plugin.json" "wt" "$version" "$description"
 
     rm -rf "$agy_plugin_dir/skills" "$agy_plugin_dir/references" "$agy_plugin_dir/agents"
-    ln -s "$source_dir/skills" "$agy_plugin_dir/skills"
-    ln -s "$source_dir/references" "$agy_plugin_dir/references"
+    if [[ $source_dir == */worktrees/* ]]; then
+      # Copy from ephemeral worktrees so `wt rm` never leaves dangling plugin symlinks.
+      cp -R "$source_dir/skills" "$agy_plugin_dir/skills"
+      cp -R "$source_dir/references" "$agy_plugin_dir/references"
+    else
+      ln -s "$source_dir/skills" "$agy_plugin_dir/skills"
+      ln -s "$source_dir/references" "$agy_plugin_dir/references"
+    fi
     python3 "$source_dir/scripts/build-agents" --target antigravity --out "$agy_plugin_dir/agents"
 
     if command -v agy >/dev/null 2>&1; then
@@ -163,10 +174,15 @@ if (( do_t3code )); then
     elif (( rc == 10 )); then
       if (( apply_t3code )); then
         if [[ -e ${t3code_dir:h}/.wt && -d ${t3code_dir:h}/worktrees ]]; then
+          existing_wt=${t3code_dir:h}/worktrees/wt-feat-agent-usage-limits
           if (( dry_run )); then
-            print -- "[dry-run] Create worktree feat/agent-usage-limits in $t3code_dir and apply quota patch"
+            print -- "[dry-run] Prepare worktree feat/agent-usage-limits in $t3code_dir and apply quota patch"
           else
-            wt_path=$(cd "$t3code_dir" && "$source_dir/bin/wt" new --base origin/main feat/agent-usage-limits | tail -n 1)
+            if [[ -d $existing_wt ]]; then
+              wt_path=$existing_wt
+            else
+              wt_path=$(cd "$t3code_dir" && "$source_dir/bin/wt" new --base origin/main feat/agent-usage-limits | tail -n 1)
+            fi
             python3 "$patcher" --apply --repo "$wt_path"
             python3 "$patcher" --enable-setting --settings "$t3_settings"
             print -- "Applied t3code quota patch in worktree: $wt_path"

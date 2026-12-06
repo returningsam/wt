@@ -74,20 +74,20 @@ export PATH="$HOME/.claude/plugins/marketplaces/wt/bin:$PATH"
   priority, for captures whose frame timing needs it. When the lock is taken, it prints one line
   on stderr, naming the holder's repo, branch, and command when another `wt heavy` holds it, then
   waits. It exits with the command's status, or 2 on a usage error.
-- `wt metrics <log|report|path> [...]`: records append-only JSONL outcomes in
-  `~/.local/state/wt/metrics.jsonl` (`dispatch`, `review`, `pr_outcome`) and summarizes routing
-  headroom, PR quality by model, mixed-review precision and unique catch rates, and tuning
-  signals.
-- `wt install [--claude] [--antigravity] [--dotfiles] [--t3code [path]] [--apply-t3code] [--all] [--dry-run]`:
-  single deploy script for updating Claude Code, building and validating `~/.gemini/config/plugins/wt`
-  from canonical skills and prompts, bumping the dotfiles submodule, and checking or applying
-  the minimal T3 Code quota-exposure patch.
 
   The command gets `HEAVY_JOBS_LOCKED=1`. When that's already set, an ancestor holds the lock,
   so `wt heavy` runs the command directly. A repo's own hook can take the same lock with
   `/usr/bin/lockf -k /tmp/heavy-jobs.lock` when `HEAVY_JOBS_LOCKED` isn't set; taking it a
   second time under a holder deadlocks. Off macOS it uses `flock`, or runs the command without
   a lock when neither exists.
+- `wt metrics <log|report|path> [...]`: records append-only JSONL outcomes in
+  `~/.local/state/wt/metrics.jsonl` (`dispatch`, `review`, `pr_outcome`) and summarizes routing
+  headroom, PR quality by model, mixed-review precision and unique catch rates, and tuning
+  signals.
+- `wt install [--claude] [--antigravity] [--dotfiles] [--t3code [path]] [--apply-t3code] [--source <wt-dir>] [--all] [--dry-run]`:
+  single deploy script for updating Claude Code, building and validating `~/.gemini/config/plugins/wt`
+  from canonical skills and prompts, bumping the dotfiles submodule, and checking or applying
+  the minimal T3 Code quota-exposure patch.
 
 `~/.local/state/wt/repos` is the registry `wt gc --all` walks, with one container path per line.
 `wt new`, `wt gc`, and the `SessionStart` hook add the current repo, and `wt gc --all` drops
@@ -103,7 +103,7 @@ Before 0.8.0 these were separate scripts named `wt-new` and `wt-rm`. In 0.8.0,
 
 ## Agent integration
 
-`wt` is the single source of truth for skills, canonical agent prompts (`agents/prompts/`),
+`wt` is the single source of truth for skills, canonical agent prompts (`references/prompts/`),
 routing and quota rules (`references/model-routing.md`), and outcome metrics (`wt metrics`).
 `scripts/build-agents` generates provider-specific agent wrappers for Claude Code and
 Antigravity CLI from those canonical prompts, and `wt install` deploys them.
@@ -140,8 +140,9 @@ at table size. Requests are handled one at a time.
 The `coordinate` skill (`/wt:coordinate`) runs in a long-lived coordinator session, one per
 repo, inside T3 Code. Root the repo's T3 project at `<repo>/`, the container, so the ledger and
 every worktree sit inside it; a project rooted at `main/` works too. Sessions started in the
-container don't load `main/CLAUDE.md` or `main/.claude/` settings, so the skills read CLAUDE.md
-themselves. Keep one T3 project per repo. You bring the coordinator issues or a goal. It checks
+container don't load `main/CLAUDE.md`, `main/AGENTS.md`, `main/GEMINI.md`, or `main/.claude/`
+settings, so the skills read the repo's agent rules files themselves. Keep one T3 project per
+repo. You bring the coordinator issues or a goal. It checks
 them against open issues, proposes how to split them into PRs and how much effort each needs,
 and waits for your approval. Then it starts a T3 thread for each PR, listed in the sidebar, that
 runs `/wt:pr` in its own worktree. PR threads talk only to the coordinator, by message. While
@@ -160,7 +161,7 @@ stale, or after a plugin update so the coordinator runs the new `/wt:coordinate`
 ledger current, writes what lives only in the old thread's context to
 `<repo>/.coordinator/handoff.md`, releases the old thread's PRs and scheduled check, renames it
 `Coordinator (retired): <name>`, and starts the new thread. The old thread then only forwards
-messages that still reach it. After `wt-update`, a running session sees a new skill or a new
+messages that still reach it. After `wt install`, a running session sees a new skill or a new
 skill version only after a restart. For a plugin update, restart the old coordinator thread
 first, only so it runs the current handoff skill, then run the handoff. The new thread loads the
 new `/wt:coordinate` on its own.

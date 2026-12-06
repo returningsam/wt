@@ -6,6 +6,7 @@ description: >
   answers or escalates those threads' questions, runs the repo's helper sessions such as the
   screenshot generator, and follows the PRs until they merge. Use when the user invokes
   /wt:coordinate, or asks for a coordinator to split work in one repo across several PRs.
+argument-hint: "[issues, changes, or a goal]"
 ---
 
 This session coordinates work in one repo. The user brings issues, lists of changes, or a goal.
@@ -14,7 +15,7 @@ top-level T3 thread, listed in the sidebar, that runs `/wt:pr` in its own worktr
 talk only to you, by message, and you are the only session that asks the user about scope,
 branching, or approach. You never edit code yourself.
 
-**References.** Read on demand:
+**References.** Read on demand (where `<base>` is this skill's directory):
 
 - `<base>/../../references/model-routing.md`: provider/model selection, quota routing, and
   `wt metrics log` commands. Read before Dispatch.
@@ -283,21 +284,25 @@ Talk with PR threads using `t3_thread_send` (`mode: "queue"`). Prefixes from PR 
   finding/starting `Screenshot generator: <name>`, sending requests, feedback holds, and
   freeing servers. Never open PNGs in the coordinator thread.
 - **Report owed & liveness check:** A row owes a report from dispatch, a fix round, or a
-  resend. Clear it on report arrival, liveness escalation, merge, drop, or cancel. Delete the
-  scheduled check once no row owes a report. Follow `<base>/references/helpers-and-liveness.md`
-  for the per-turn liveness check and scheduled check.
+  resend. Clear it on report arrival, liveness escalation, merge, drop, or cancel. Once no row
+  owes a report, or the user stops coordinating, delete the scheduled check with
+  `delete_scheduled_task` and remove its `Liveness check:` header line from the ledger. Follow
+  `<base>/references/helpers-and-liveness.md` for the per-turn liveness check and scheduled
+  check.
 
 ## 7. Reports
 
 - **Status (`PR open`):** Verify with `gh pr view <url> --json state,isDraft,headRefName,baseRefName`.
   Record `headRefName`, URL, and worktree path (`t3_thread_read`). Mark `pr-open`, link with
   `link_pull_request`, watch with `watch_pull_request`, and dispatch unblocked stacked PRs.
-- **Report:** Accept only if sent after your last message to that thread. Clear report owed.
-  If a PR opened, mark `pr-open` and run the ready check. If stopped without a PR, mark
-  `asking` and bring the reason to the user (retry alone once only on transient errors).
+- **Report:** Accept only if sent after your last message to that thread; ignore a report for a
+  row that no longer owes one. Clear report owed. If a PR opened, mark `pr-open` and run the
+  ready check. If stopped without a PR, mark `asking` and bring the reason to the user (retry
+  alone once only on transient errors).
 - **Cancelling:** On user approval, run `t3_thread_interrupt` (`stop: true`), clear report
-  owed, mark `dropped`, settle the thread, log `dropped` to `wt metrics log pr_outcome`, and
-  ask whether to close any open PR.
+  owed, mark `dropped`, settle the thread with `t3_thread_organize` (`action: "settle"`), log
+  `dropped` to `wt metrics log pr_outcome`, and ask whether to close any open PR, keeping the
+  row in the ledger until they answer.
 
 Tell the user each state change in one line and end with **Your next steps**.
 
@@ -310,14 +315,18 @@ only timer). On a wake:
   send a fix round per `<base>/references/helpers-and-liveness.md`. Unrelated failures or
   branching conflicts go to the user.
 - **Human review comment:** no action unless the user brings it here. **Bot comment:** ignore.
-- **Closed without merging:** mark `dropped`, unlink, settle PR thread, log `dropped` to
+- **Closed without merging:** mark `dropped`, unlink with `unlink_pull_request`, settle its PR
+  thread with `t3_thread_organize` (`action: "settle"`), log `dropped` to
   `wt metrics log pr_outcome`, notify user (ask about dependent/stacked rows before archiving).
 - **Watching stopped** after repeated comment wakes: call `watch_pull_request` again.
 
-**Merges (caught by turn-start refresh):** mark `merged`, unwatch and unlink, settle PR thread,
-log `merged` to `wt metrics log pr_outcome`, retarget stacked PRs with `gh pr edit --base` (fix
-round if that conflicts), start unblocked PRs, move row to `archive.md`, and run
-`cd <main> && wt gc` (logging removals in `decisions.md`, reporting any skipped dirty tree).
+**Merges (caught by turn-start refresh):** mark `merged`, call `unwatch_pull_request` and
+`unlink_pull_request` (or `unlink_pull_requests`), settle its PR thread with
+`t3_thread_organize` (`action: "settle"`), log `merged` to `wt metrics log pr_outcome`,
+retarget stacked PRs with `gh pr edit --base` (fix round if that conflicts), start unblocked
+PRs, clear it from the `depends on` column of rows that named it, move its row to `archive.md`,
+and run `cd <main> && wt gc` (logging removals in `decisions.md`, reporting any skipped dirty
+tree).
 
 **Ready check:** Run after every report and wake. When the final report is in, screenshots pass
 (or none needed), description matches head, checks pass, and no conflicts exist, run

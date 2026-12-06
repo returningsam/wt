@@ -121,10 +121,10 @@ session's provider (using its top coding model at the chosen effort):
 - On Antigravity CLI inside T3 Code, use native `implementer-<tier>` when `<tier>` matches this
   thread's effort, or `delegate_task` (`isolation: "shared"`, `role: "implementation"`,
   `mode: "async"`) on `inheritedProviderInstanceId` with explicit `effort` and the instructions
-  from `<base>/../../agents/prompts/implementer.md` when explicit `medium` or `xhigh` effort is
+  from `<base>/../../references/prompts/implementer.md` when explicit `medium` or `xhigh` effort is
   needed.
 - If custom implementer agents aren't available, fall back to your default subagent (`self` or
-  `general-purpose`) with the instructions from `<base>/../../agents/prompts/implementer.md`,
+  `general-purpose`) with the instructions from `<base>/../../references/prompts/implementer.md`,
   note it in the report, and add `"self_fallback"` to `harness_fallbacks` in metrics.
 
 Give the implementer the worktree path, the restatement, the issue URL and its relevant

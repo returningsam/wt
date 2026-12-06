@@ -53,7 +53,7 @@ For any candidate `(provider, model)`:
 
 - **Claude Code:** Use native subagents (`Agent`, `run_in_background: false`) for same-provider `wt:implementer-<tier>` and `wt:herd-reviewer-<tier>`, which already carry model and effort settings. Use `delegate_task` for cross-provider reviewers and `pi-local`.
 - **Antigravity CLI inside T3 Code:** Native `invoke_subagent` accepts only `inherit`, `flash_lite`, `flash`, or `pro` and has no `effort` setting. Use native `invoke_subagent` when the desired effort matches the parent thread; use `delegate_task` (`isolation: "shared"`, `mode: "async"`) on `inheritedProviderInstanceId` when an explicit `effort` (`medium` or `xhigh`) or another model/provider is required.
-- **Outside T3 Code:** Use the harness's native subagent tool (or `self` / `general-purpose` with the canonical prompt from `agents/prompts/`) and note any fallback in the report and metrics.
+- **Outside T3 Code:** Use the harness's native subagent tool (or `self` / `general-purpose` with the canonical prompt from `references/prompts/`) and note any fallback in the report and metrics.
 
 ## 5. Mixed-model top-tier reviews (`herd-review`)
 
