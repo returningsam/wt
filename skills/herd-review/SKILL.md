@@ -36,7 +36,7 @@ or comment on a PR unless the caller's own skill authorizes it.
   Combine it with a PR as `/wt:herd-review #123 4`.
 
 Confirm with `pwd && git status -sb` and make sure the diff is non-empty before spawning
-anything. Record the diff line count (`git diff ... | wc -l`) for sizing `pi-local` and metrics.
+anything. Record the diff line count (`git diff ... | wc -l`) for metrics.
 If the target is ambiguous or the diff is empty, stop and say so.
 
 ## 2. Understand the change first
@@ -117,15 +117,17 @@ How they map to the count:
 
 - Call `orchestrator_capabilities` once per thread (when in T3 Code). If a target model is missing
   and `omittedModels` is non-zero, call `orchestrator_capabilities` again with `search` (for
-  example `search: "opus"` or `search: "ollama"`).
-- **1 or 2 reviewers (non-risk-flag):** Stay on the current provider. Use `reviewer-conventions`
-  for a lone reviewer (or `pi-local` if diff < ~300 lines), and `reviewer-core` (`high`) for
-  2-reviewer runs.
+  example `search: "opus"` or `search: "hydrogen"`).
+- **1 or 2 reviewers (non-risk-flag):** Use `reviewer-conventions` (`hydrogen-l-tf` at `medium`,
+  falling back to `claude-sonnet-5-5` at `medium`) for a lone reviewer, and `reviewer-core`
+  (`high`, on the current provider) for 2-reviewer runs.
 - **3+ reviewers or any risk-flag PR:** Mix top-tier model families per Section 5 of
   `references/model-routing.md`. Assign Lens 1 to **Family B** (the highest-headroom
   non-implementer top-tier family, using the implementer family passed by `/wt:pr` or this
   session's family as Family A), assign Lens 2 to **Family A** (the implementer's top-tier
-  family), and alternate top-tier families across risk-flag (`xhigh`) and subsystem lenses. Use
+  family), assign Lens 3 (`conventions`) to `reviewer-conventions` (`hydrogen-l-tf` at `medium`,
+  falling back to `claude-sonnet-5-5` at `medium`), and alternate top-tier families across
+  risk-flag (`xhigh`) and subsystem lenses. Use
   Section 3 quota headroom and the short-window tie-breaker when choosing between pools (for
   example `claudeAgent` vs `antigravityCli`'s `Third-Party Models` pool for Anthropic slots). If
   only one top-tier family is enabled or available, run all cloud lenses on that family, note
@@ -137,31 +139,13 @@ How they map to the count:
     risk-flag lenses).
   - Use `delegate_task` (`role: "review"`, `isolation: "shared"`, `mode: "async"`) with resolved
     `target: {providerInstanceId, model, options}` (where `options` is an object such as
-    `{"effort": "high"}`, omitted when unsupported) for every cross-provider slot, `pi-local`,
+    `{"effort": "high"}`, omitted when unsupported) for every cross-provider slot,
     every 3+ mixed top-tier `high` slot on Claude Code (since native `wt:herd-reviewer-high` is
     Sonnet), and every Antigravity slot needing a specific model (`hydrogen-l-tf`, `fable-5.2`,
     `auto`) or explicit `effort` (`medium`, `high`, `xhigh`).
   - Outside T3 Code (no `delegate_task`), run all lenses on native subagents (falling back to
     `self` or `general-purpose` with the canonical reviewer prompt if custom agents are missing)
     and note the fallback in the report and metrics.
-
-**Local Lens 3 (`pi-local`, default for small diffs).** When Lens 3 runs on its own (count >= 3,
-or a lone docs/copy/config reviewer), the diff is under ~300 lines, free memory (`memory_pressure -Q`)
-is at least 25% with no `wt heavy` job running, and `pi-local` is available:
-
-- Write the diff to a temp file (`mktemp /tmp/herd-diff-XXXXXX.patch`) and pass its absolute
-  path along with `<path>`'s absolute path, since `pi-local` has no bash tool.
-- Keep local context under ~8K tokens: inline the 5 to 10 most relevant repo convention bullets
-  in the prompt instead of telling it to read whole rules files, and instruct it to use `grep`
-  or bounded `read` line ranges on files over ~200 lines.
-- Launch at most one local task in the same turn as the cloud reviewers:
-  - **In T3 Code:** `delegate_task` (`role: "review"`, `isolation: "shared"`, `mode: "async"`,
-    `target: {providerInstanceId: "pi-local", model: "ollama/qwen3.5:9b"}`).
-  - **Outside T3 Code (CLI fallback):** `~/.local/bin/pi-local -p --model ollama/qwen3.5:9b`
-    with a 90-second timeout.
-- If `pi-local` fails, times out, or returns malformed output, fall back to a mid-tier cloud
-  reviewer (`medium`), note it in the report, and record `fallback: "pi_local_timeout"` (or
-  error kind) in metrics. Keep Lenses 1, 2, and all risk-flag lenses on cloud reviewers.
 
 ## 5. Triage
 

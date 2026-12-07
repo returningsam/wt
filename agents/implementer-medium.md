@@ -1,8 +1,8 @@
 ---
 name: implementer-medium
 description: Implements the change for a /wt:pr run in its worktree, for docs, copy, config, or a small change whose location is already known.
-model: opus
-effort: medium
+model: sonnet
+effort: high
 disallowedTools: Agent
 ---
 

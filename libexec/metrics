@@ -564,12 +564,6 @@ def build_summary(events: list[dict[str, Any]], days: int, repo: str | None) -> 
             signals.append(
                 f"{row['family']}/{row['model']} on lens '{row['lens']}' has {row['precision_pct']}% precision ({row['confirmed']}/{row['decided']}): tighten the lens prompt or adjust the model tier."
             )
-    if pi_local_runs >= 5:
-        fb_rate = round((pi_local_fallbacks / pi_local_runs) * 100, 1)
-        if fb_rate > 20.0:
-            signals.append(
-                f"pi-local fallback rate is {fb_rate}% ({pi_local_fallbacks}/{pi_local_runs}): consider lowering the 300-line small-diff cutoff."
-            )
     for fb, cnt in harness_fallbacks.most_common():
         if cnt >= 2:
             signals.append(f"Recurring fallback '{fb}' occurred {cnt} time(s): investigate the provider-agnostic skill gap.")

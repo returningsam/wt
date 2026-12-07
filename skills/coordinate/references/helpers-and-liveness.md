@@ -56,11 +56,13 @@ never contact a helper. You do it for them.
 
 - **Find or start it.** Search with `t3_thread_search` for its title, skipping archived
   threads. With none, search once more, then start it with `t3_thread_launch`: that title, this
-  project, no `workspaceStrategy`, and its first request as the message. Leave out
-  `modelSelection` to use this coordinator's provider, unless this provider's headroom is below
-  30% (in which case pick a mid-tier model on the higher-headroom eligible provider per
-  `<skill-dir>/../../references/model-routing.md`, where `<skill-dir>` is the `coordinate` skill
-  directory).
+  project, no `workspaceStrategy`, its first request as the message, and `modelSelection` for
+  the `shots` role from `<skill-dir>/../../references/model-routing.md` (where `<skill-dir>` is
+  the `coordinate` skill directory): `hydrogen-l-tf` at `high` on `antigravityCli`, falling
+  back to `claude-sonnet-5-5` at `high` when Claude weekly headroom is `>= 30%`. Carve-out: if
+  `~/.cache/wt-shots/<name>/runner/` does not exist yet (first-time runner setup), stay on a
+  top-tier coding model by omitting `modelSelection` (or picking the highest-headroom top model
+  when this coordinator's headroom is below 30%).
 - **Send and wait.** Send a request with `t3_thread_send` and `mode: "queue"`. Wait for the
   reply with `t3_thread_wait` on the run the send returned. When the wait times out and returns
   `next`, follow it and end the turn. Read the reply with `t3_thread_read`.

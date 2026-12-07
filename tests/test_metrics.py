@@ -184,8 +184,11 @@ class MetricsCliTest(unittest.TestCase):
             )
         rep = self.run_wt("metrics", "report", "--json")
         data = json.loads(rep.stdout)
+        self.assertEqual(data["pi_local"]["runs"], 5)
+        self.assertEqual(data["pi_local"]["fallbacks"], 2)
+        self.assertEqual(data["pi_local"]["fallback_pct"], 40.0)
         self.assertTrue(any("claudeAgent hit 1 rate_limited" in s for s in data["signals"]))
-        self.assertTrue(any("pi-local fallback rate is 40.0%" in s for s in data["signals"]))
+        self.assertFalse(any("300-line" in s for s in data["signals"]))
         self.assertTrue(any("pi_local_timeout" in s for s in data["signals"]))
 
     def test_report_resilient_to_malformed_jsonl_lines_and_dash_stdin(self) -> None:

@@ -115,22 +115,27 @@ how hard the change is, then pick one:
 | `xhigh` | The cause is still unknown after a first look, or the change touches auth, migrations, concurrency, a public API, or money |
 
 Follow Sections 1, 2, and 4 of `<skill-dir>/../../references/model-routing.md` to launch the
-implementer on this session's active provider and model (from `orchestrator_capabilities`'s
+implementer on this session's active provider. Route `medium` to the provider's mid model at
+`high` (`hydrogen-l-tf` on `antigravityCli`, `claude-sonnet-5-5` on `claudeAgent`); route `high`
+and `xhigh` to this session's active top coding model (from `orchestrator_capabilities`'s
 `inheritedProviderInstanceId` and `inheritedModel` when in T3 Code, so coordinator-selected
 pools such as `auto` or `fable-5.2` are preserved):
 
-- On Claude Code running Opus, spawn native `wt:implementer-<tier>` in the foreground. If this
-  thread runs another model (such as Fable), use `delegate_task` (`isolation: "shared"`,
-  `role: "implementation"`, `mode: "async"`) on `inheritedProviderInstanceId` with
-  `inheritedModel`, supported `options: {"effort": "<tier>"}`, and the instructions from
-  `<skill-dir>/../../references/prompts/implementer.md`.
+- On Claude Code, spawn native `wt:implementer-medium` (Sonnet at `high`) in the foreground for
+  `medium`. For `high` and `xhigh`, spawn native `wt:implementer-high` or `wt:implementer-xhigh`
+  when this thread runs Opus. If a `high` or `xhigh` thread runs another model (such as Fable),
+  use `delegate_task` (`isolation: "shared"`, `role: "implementation"`, `mode: "async"`) on
+  `inheritedProviderInstanceId` with `inheritedModel`, supported `options: {"effort": "<tier>"}`,
+  and the instructions from `<skill-dir>/../../references/prompts/implementer.md`.
 - On Antigravity CLI inside T3 Code, native `implementer-<tier>` wrappers map to `pro` and carry
   no `effort` field. Use `delegate_task` (`isolation: "shared"`, `role: "implementation"`,
-  `mode: "async"`) on `inheritedProviderInstanceId` with `inheritedModel`, supported
-  `options: {"effort": "<tier>"}` (for `medium`, `high`, or `xhigh`), and the instructions from
-  `<skill-dir>/../../references/prompts/implementer.md` whenever this thread runs a non-default
-  model/pool or needs an explicit effort tier. Use native `implementer-<tier>` only when `pro` at
-  this thread's effort already matches.
+  `mode: "async"`) on `inheritedProviderInstanceId` with the instructions from
+  `<skill-dir>/../../references/prompts/implementer.md`:
+  - For `medium`, pass `model: "hydrogen-l-tf"` and `options: {"effort": "high"}` (if `hydrogen-l-tf`
+    is unavailable or `< 30%` headroom, fall back to `inheritedModel` with `options: {"effort": "medium"}`).
+  - For `high` or `xhigh`, pass `inheritedModel` and supported `options: {"effort": "<tier>"}`
+    whenever this thread runs a non-default model/pool or needs an explicit effort tier. Use
+    native `implementer-<tier>` only when `pro` at this thread's effort already matches.
 - If custom implementer agents and `delegate_task` aren't available, fall back to your default
   subagent (`self` or `general-purpose`) with the instructions from
   `<skill-dir>/../../references/prompts/implementer.md`, note it in the report, and add
@@ -139,8 +144,10 @@ pools such as `auto` or `fable-5.2` are preserved):
 Give the implementer the worktree path, the restatement, the issue URL and its relevant
 comments, the base branch, and the repo's verification command behind `wt heavy --`
 (`wt heavy -- yarn validate`, `wt heavy -- make check`, ...). Wait for it to finish before
-going on, and keep the actual implementer's model and model family (`anthropic`, `gemini`,
-`openai`) for Review and metrics.
+going on, and keep the actual implementer's model (for example `hydrogen-l-tf` or
+`claude-sonnet-5-5` on `medium`, or the escalated top model if retried at `high`) and model
+family (`anthropic`, `gemini`, `openai`) for Review and `pr_outcome.implementer_model` in
+metrics.
 
 When it returns, check its work rather than its summary: `git log <base>..HEAD` shows the
 commit, and verification passes when you run it yourself through `wt heavy`. If it stopped
@@ -244,9 +251,13 @@ in the repo's `.wt`.
   `mode: "queue"`, so it waits behind other requests, and keep the run it returns for the
   screenshot follow-up.
 - **If T3 has none**, search once more, since another run may have just started one. Then
-  start it with `t3_thread_launch`, with that title, this thread's project and no
-  `workspaceStrategy`, and the request as its message. Keep its link and run for the
-  screenshot follow-up.
+  start it with `t3_thread_launch`, with that title, this thread's project, no
+  `workspaceStrategy`, the request as its message, and `modelSelection` for the `shots` role
+  from `<skill-dir>/../../references/model-routing.md` (`hydrogen-l-tf` at `high` on
+  `antigravityCli`, falling back to `claude-sonnet-5-5` at `high` when Claude weekly headroom
+  is `>= 30%`). Carve-out: if `~/.cache/wt-shots/<name>/runner/` does not exist yet (first-time
+  runner setup of `up.sh`, `shoot.sh`, and Playwright capture script), omit `modelSelection` so
+  setup runs on a top-tier coding model. Keep its link and run for the screenshot follow-up.
 - **Outside T3**, check your peer agent list (`ListAgents` / `manage_subagents`) for a peer
   with that name and send the request via peer messaging (`SendMessage` / `send_message`).
   With no peer, put the request in the report for the user to paste into a new session.

@@ -18,8 +18,8 @@ AGENTS = [
         "name": "implementer-medium",
         "prompt": "implementer.md",
         "description": "Implements the change for a /wt:pr run in its worktree, for docs, copy, config, or a small change whose location is already known.",
-        "claude_model": "opus",
-        "claude_effort": "medium",
+        "claude_model": "sonnet",
+        "claude_effort": "high",
         "claude_disallowed": "Agent",
         "agy_model": "pro",
         "agy_tools": [

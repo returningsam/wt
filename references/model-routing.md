@@ -4,20 +4,22 @@ Single reference used by `/wt:coordinate`, `/wt:pr`, and `/wt:herd-review`. Reso
 
 ## 1. Roles and dynamic option resolution
 
-Call `orchestrator_capabilities` before planning a batch and re-read it before each new dispatch batch (or once per review/PR thread) so long-running coordinators do not act on stale quota readings. Only pick providers where `canRunChildTask` is `true` and `constraints` is empty. `orchestrator_capabilities` caps listed models per provider; if a target model is missing and `omittedModels` is non-zero, call `orchestrator_capabilities` again with `search` (for example `search: "opus"` or `search: "ollama"`).
+Call `orchestrator_capabilities` before planning a batch and re-read it before each new dispatch batch (or once per review/PR thread) so long-running coordinators do not act on stale quota readings. Only pick providers where `canRunChildTask` is `true` and `constraints` is empty. `orchestrator_capabilities` caps listed models per provider; if a target model is missing and `omittedModels` is non-zero, call `orchestrator_capabilities` again with `search` (for example `search: "opus"` or `search: "hydrogen"`).
 
 | Role | Used for | Target tier |
 |---|---|---|
-| `implementer` | `/wt:coordinate` PR threads and `/wt:pr` implementers | Provider's top coding model, effort = `medium`, `high`, or `xhigh` |
+| `implementer` (`high`, `xhigh`) | `/wt:coordinate` PR threads and `/wt:pr` `high`/`xhigh` implementers | Provider's top coding model, effort = `high` or `xhigh` |
+| `implementer` (`medium`) | `/wt:pr` `medium` implementers (docs, copy, config, known small change) | Provider's mid model at `high` (`hydrogen-l-tf` on `antigravityCli`, `claude-sonnet-5-5` on `claudeAgent`); escalate to top coding model on retry if harder than judged |
+| `shots` | `/wt:shots` screenshot generator helper threads | `hydrogen-l-tf` at `high` on `antigravityCli` (separate Flash pool), falling back to `claude-sonnet-5-5` at `high` when Claude weekly headroom is `>= 30%`. Carve-out: use a top-tier coding model when `~/.cache/wt-shots/<repo>/runner/` does not exist yet (first-time runner setup) |
 | `reviewer-core` | `herd-review` Lenses 1 and 2, per-subsystem lenses | Provider's mid model at `high` (2-reviewer runs), or top model at `high` (mixed 3+ runs) |
 | `reviewer-risk` | `herd-review` risk-flag lenses (auth, migrations, concurrency, public API, money) | Provider's top model, effort = `xhigh` |
-| `reviewer-conventions` | `herd-review` Lens 3 standalone, or lone docs/copy/config review | `pi-local` (`ollama/qwen3.5:9b`) for diffs under ~300 lines; else higher-headroom provider's mid model at `medium` |
+| `reviewer-conventions` | `herd-review` Lens 3 standalone, or lone docs/copy/config review | `hydrogen-l-tf` at `medium` on `antigravityCli` (separate Flash pool), falling back to `claude-sonnet-5-5` at `medium` when Flash headroom is `< 30%` or `antigravityCli` is unavailable |
 
 `orchestrator_capabilities` returns each model's `options` as an array of descriptors, while tool inputs (`delegate_task`'s `target.options` and `t3_thread_launch`'s `modelSelection.options`) take an object:
 
 - Pass `{"effort": "<level>"}` only when the model's `options` array advertises an `effort` option containing `<level>`.
 - If the model advertises `effort` without that exact value (for example `opus-5.5` on `antigravityCli` advertises `low`, `medium`, `high`, `max` without `xhigh`), pick the closest supported value: step up to `max` for risk-flag `xhigh`, otherwise step down.
-- If the model advertises no `effort` option (such as `auto`, `default`, or `gemini-flash-next`), omit `options`.
+- If the model advertises no `effort` option (such as `auto` or `default`), omit `options`.
 
 ## 2. Provider tiers and model families
 
@@ -26,10 +28,9 @@ Match advertised models by family and tier from `orchestrator_capabilities` (pre
 | Provider (`providerInstanceId`) | Family | Top coding model | Mid model | Quota pools |
 |---|---|---|---|---|
 | `claudeAgent` | `anthropic` | Latest Opus (e.g. `claude-opus-5-5`) or Fable (`claude-fable-5-2`) | Latest Sonnet (e.g. `claude-sonnet-5-5`) | 5h session, 7d weekly, per-model 7d weekly |
-| `antigravityCli` | `gemini` | `gemini-4-neon` (pool: `Gemini Teamfood Models`), fallback `auto` (`Gemini Pro Next`) | `hydrogen-l-tf` (`Gemini Flash`) or `gemini-flash-next` (`Gemini Flash Next`) | Separate 20h pools per group |
+| `antigravityCli` | `gemini` | `gemini-4-neon` (pool: `Gemini Teamfood Models`), fallback `auto` (`Gemini Pro Next`) | `hydrogen-l-tf` (`Gemini Flash`) | Separate 20h pools per group |
 | `antigravityCli` | `anthropic` | `fable-5.2` or `opus-5.5` (pool: `Third-Party Models`) | (use `claudeAgent` or Gemini mid) | Independent 20h `Third-Party Models` pool |
 | `codex` (when enabled) | `openai` | Top Codex coding model | Smaller Codex model | Read from `orchestrator_capabilities` |
-| `pi-local` | `local` | Not used for implementation or risk reviews | `ollama/qwen3.5:9b` | Local memory (`memory_pressure -Q` >= 25% free, no active `wt heavy`) |
 
 For `/wt:coordinate` dispatching `/wt:pr` threads, only route to providers that have the `wt` skills installed (currently `claudeAgent` and `antigravityCli`). For `herd-review` reviewers spawned via `delegate_task`, any enabled cloud provider with `canRunChildTask: true` is eligible because the full prompt is passed inline.
 
@@ -51,8 +52,8 @@ For any candidate `(provider, model)`:
 
 ## 4. Same-provider defaults for subagents
 
-- **Claude Code:** Native `wt:implementer-<tier>` carries model (`opus`) and effort (`medium`, `high`, `xhigh`); use it when the PR thread is running on Opus. If the thread is running on another model (such as Fable), use `delegate_task` on `inheritedProviderInstanceId` with `inheritedModel` and `options: {"effort": "<tier>"}`. Native `wt:herd-reviewer-high` runs Sonnet (mid tier), so use it for 2-reviewer mid-tier runs; on 3+ mixed reviews where Lenses 1 and 2 need a top-tier model at `high`, use `delegate_task` with explicit `model` and `options: {"effort": "high"}`. Use `delegate_task` for cross-provider reviewers and `pi-local`.
-- **Antigravity CLI inside T3 Code:** Native `invoke_subagent` wrappers map to `pro` and have no `effort` field. Use `delegate_task` (`isolation: "shared"`, `mode: "async"`) on `inheritedProviderInstanceId` with explicit `model` and `options: {"effort": "<level>"}` whenever a specific model (such as `auto`, `fable-5.2`, or `hydrogen-l-tf` at `medium`) or explicit effort (`medium`, `high`, `xhigh`) is required. Use native `invoke_subagent` only when `pro` at the parent thread's effort already matches the slot.
+- **Claude Code:** Native `wt:implementer-medium` runs Sonnet at `high` (matching the `medium` implementer slot). Native `wt:implementer-high` and `wt:implementer-xhigh` run Opus (`high`, `xhigh`); use them when the PR thread runs Opus. If a `high` or `xhigh` PR thread runs another model (such as Fable), use `delegate_task` on `inheritedProviderInstanceId` with `inheritedModel` and `options: {"effort": "<tier>"}`. Native `wt:herd-reviewer-high` runs Sonnet (mid tier), so use it for 2-reviewer mid-tier runs; on 3+ mixed reviews where Lenses 1 and 2 need a top-tier model at `high`, use `delegate_task` with explicit `model` and `options: {"effort": "high"}`. Use `delegate_task` for cross-provider reviewers (including `hydrogen-l-tf` on `antigravityCli` for `reviewer-conventions`).
+- **Antigravity CLI inside T3 Code:** Native `invoke_subagent` wrappers map to `pro` and have no `effort` field. Use `delegate_task` (`isolation: "shared"`, `mode: "async"`) on `inheritedProviderInstanceId` with explicit `model` and `options: {"effort": "<level>"}` whenever a specific model (`hydrogen-l-tf` at `high` for `implementer-medium`, `hydrogen-l-tf` at `medium` for `reviewer-conventions`, `auto`, or `fable-5.2`) or explicit effort (`medium`, `high`, `xhigh`) is required. Use native `invoke_subagent` only when `pro` at the parent thread's effort already matches the slot.
 - **Outside T3 Code:** Use the harness's native subagent tool (or `self` / `general-purpose` with the canonical prompt from `references/prompts/`) and note any fallback in the report and metrics.
 
 ## 5. Mixed-model top-tier reviews (`herd-review`)
@@ -61,9 +62,9 @@ Let **Family A** be the implementer's model family (or the current session's fam
 
 | Reviewer count | Lenses | Model family assignment |
 |---|---|---|
-| `1` (docs, copy, config) | Lens 1 + 3 | No mixing. `pi-local` if diff < ~300 lines, else current provider mid tier (`medium`). |
+| `1` (docs, copy, config) | Lens 1 + 3 | No mixing. `reviewer-conventions` (`hydrogen-l-tf` at `medium`, falling back to `claude-sonnet-5-5` at `medium`). |
 | `2` (small single-area logic) | Lens 1+3, Lens 2 | No mixing by default. Current provider mid tier (`high`). Pinning `/wt:herd-review 3` opts in on any diff. |
-| `3` (default: multi-file or shared code) | Lens 1 (`correctness`), Lens 2 (`regressions`), Lens 3 (`conventions`) | **Lens 1 -> Family B** (top tier, `high`), **Lens 2 -> Family A** (top tier, `high`), **Lens 3 -> `pi-local`** (< ~300 lines) or higher-headroom mid tier (`medium`). |
+| `3` (default: multi-file or shared code) | Lens 1 (`correctness`), Lens 2 (`regressions`), Lens 3 (`conventions`) | **Lens 1 -> Family B** (top tier, `high`), **Lens 2 -> Family A** (top tier, `high`), **Lens 3 -> `reviewer-conventions`** (`hydrogen-l-tf` at `medium`, falling back to `claude-sonnet-5-5` at `medium`). |
 | `4` to `5` (multi-subsystem or risk flags) | `risk` (`xhigh`), `regressions`, `subsystem` lenses | Alternate top-tier families (`B`, `A`, `C` if enabled, then highest headroom) across risk-flag and core lenses. Give risk-flag lenses `xhigh` (or nearest supported level). |
 
 ## 6. Outcome logging (`wt metrics log`)

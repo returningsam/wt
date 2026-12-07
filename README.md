@@ -126,8 +126,8 @@ thread if none exists. For a change that shouldn't look different, the request i
 
 The `herd-review` skill (`/wt:herd-review`) sizes a review from 1 to 5 read-only lenses, mixes
 top-tier model families on 3+ and risk-flag reviews (inverting Lens 1 against the implementer's
-family), uses `pi-local` for small Lens 3 convention checks, triages findings against the code,
-and logs per-lens precision and unique catches via `wt metrics`.
+family), routes Lens 3 convention checks to a mid-tier cloud model, triages findings against the
+code, and logs per-lens precision and unique catches via `wt metrics`.
 
 The `shots` skill (`/wt:shots`) runs in that generator session, one per repo. It captures the
 before and after states of a PR on its own `shots-runner` worktree and dev servers, so your
