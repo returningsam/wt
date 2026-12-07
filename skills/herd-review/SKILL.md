@@ -15,7 +15,7 @@ the working tree, and only happens after the user approves them in triage. Never
 or comment on a PR unless the caller's own skill authorizes it.
 
 **Routing and metrics reference.** Before picking reviewer models or logging outcomes, read
-`<base>/../../references/model-routing.md` (where `<base>` is this skill's directory).
+`<skill-dir>/../../references/model-routing.md` (where `<skill-dir>` is this skill's directory).
 
 ## 1. Resolve the target
 
@@ -113,26 +113,34 @@ How they map to the count:
   a perf lens on a hot path, one per subsystem). Always keep lens 2 as its own reviewer, since
   cross-area breakage is what per-area reviewers miss.
 
-**Pick each reviewer's provider, model, and effort** using `references/model-routing.md`:
+**Pick each reviewer's provider, model, and effort** using `<skill-dir>/../../references/model-routing.md`:
 
-- Call `orchestrator_capabilities` once per thread (when in T3 Code).
+- Call `orchestrator_capabilities` once per thread (when in T3 Code). If a target model is missing
+  and `omittedModels` is non-zero, call `orchestrator_capabilities` again with `search` (for
+  example `search: "opus"` or `search: "ollama"`).
 - **1 or 2 reviewers (non-risk-flag):** Stay on the current provider. Use `reviewer-conventions`
   for a lone reviewer (or `pi-local` if diff < ~300 lines), and `reviewer-core` (`high`) for
   2-reviewer runs.
 - **3+ reviewers or any risk-flag PR:** Mix top-tier model families per Section 5 of
-  `references/model-routing.md`. Invert Lens 1 against the implementer's model family (pass
-  implementer family from `/wt:pr` when called by it, else use the current session's family),
-  assign Lens 2 to the second top-tier family, and alternate top-tier families across risk-flag
-  (`xhigh`) and subsystem lenses. Use Section 3 quota headroom and the short-window tie-breaker
-  when choosing between pools (for example `claudeAgent` vs `antigravityCli`'s
-  `Third-Party Models` pool for Anthropic slots).
+  `references/model-routing.md`. Assign Lens 1 to **Family B** (the highest-headroom
+  non-implementer top-tier family, using the implementer family passed by `/wt:pr` or this
+  session's family as Family A), assign Lens 2 to **Family A** (the implementer's top-tier
+  family), and alternate top-tier families across risk-flag (`xhigh`) and subsystem lenses. Use
+  Section 3 quota headroom and the short-window tie-breaker when choosing between pools (for
+  example `claudeAgent` vs `antigravityCli`'s `Third-Party Models` pool for Anthropic slots). If
+  only one top-tier family is enabled or available, run all cloud lenses on that family, note
+  single-family fallback in the report, and log `mixed: false`.
 - **Execution tool per slot:**
-  - Same-provider slot with no extra settings beyond the native agent wrapper: use the native
-    subagent (`wt:herd-reviewer-<tier>` / `herd-reviewer-<tier>`).
-  - Cross-provider slot, `pi-local`, or a same-provider slot needing an explicit `model` or
-    `effort` option not supported by native subagent frontmatter (such as `medium` or `xhigh` on
-    Antigravity CLI): use `delegate_task` (`role: "review"`, `isolation: "shared"`,
-    `mode: "async"`) with resolved `target: {providerInstanceId, model, options}`.
+  - Use the native subagent (`wt:herd-reviewer-<tier>` / `herd-reviewer-<tier>`) only when the
+    native wrapper's model and effort already match the slot (for example `wt:herd-reviewer-high`
+    for 2-reviewer Sonnet runs on Claude Code, or `wt:herd-reviewer-xhigh` for Claude Opus
+    risk-flag lenses).
+  - Use `delegate_task` (`role: "review"`, `isolation: "shared"`, `mode: "async"`) with resolved
+    `target: {providerInstanceId, model, options}` (where `options` is an object such as
+    `{"effort": "high"}`, omitted when unsupported) for every cross-provider slot, `pi-local`,
+    every 3+ mixed top-tier `high` slot on Claude Code (since native `wt:herd-reviewer-high` is
+    Sonnet), and every Antigravity slot needing a specific model (`hydrogen-l-tf`, `fable-5.2`,
+    `auto`) or explicit `effort` (`medium`, `high`, `xhigh`).
   - Outside T3 Code (no `delegate_task`), run all lenses on native subagents (falling back to
     `self` or `general-purpose` with the canonical reviewer prompt if custom agents are missing)
     and note the fallback in the report and metrics.
@@ -146,9 +154,11 @@ is at least 25% with no `wt heavy` job running, and `pi-local` is available:
 - Keep local context under ~8K tokens: inline the 5 to 10 most relevant repo convention bullets
   in the prompt instead of telling it to read whole rules files, and instruct it to use `grep`
   or bounded `read` line ranges on files over ~200 lines.
-- Launch at most one local task via `delegate_task` (`providerInstanceId: "pi-local"`,
-  `model: "ollama/qwen3.5:9b"`) or `~/.local/bin/pi-local -p --model ollama/qwen3.5:9b` (90s
-  timeout) in the same turn as the cloud reviewers.
+- Launch at most one local task in the same turn as the cloud reviewers:
+  - **In T3 Code:** `delegate_task` (`role: "review"`, `isolation: "shared"`, `mode: "async"`,
+    `target: {providerInstanceId: "pi-local", model: "ollama/qwen3.5:9b"}`).
+  - **Outside T3 Code (CLI fallback):** `~/.local/bin/pi-local -p --model ollama/qwen3.5:9b`
+    with a 90-second timeout.
 - If `pi-local` fails, times out, or returns malformed output, fall back to a mid-tier cloud
   reviewer (`medium`), note it in the report, and record `fallback: "pi_local_timeout"` (or
   error kind) in metrics. Keep Lenses 1, 2, and all risk-flag lenses on cloud reviewers.
@@ -200,9 +210,10 @@ reset: on a `wt/` branch the main checkout may already have pulled earlier commi
 ## 7. Report and log metrics
 
 Log the review outcome best-effort via `wt metrics log review --json '<payload>'` following
-Section 6 of `references/model-routing.md` (recording per-reviewer `proposed`, `blocking`,
-`worth_fixing`, `rejected`, `unique_confirmed`, and any `fallback`). Never fail the review if
-`wt metrics` is unavailable.
+Section 6 of `references/model-routing.md` (using canonical lens slugs `correctness`,
+`regressions`, `conventions`, `risk`, `subsystem`, deduplicated `total_confirmed`, and per-reviewer
+`proposed`, `blocking`, `worth_fixing`, `rejected`, optional `nits`, `unique_confirmed`, and any
+`fallback`). Never fail the review if `wt metrics` is unavailable.
 
 Report:
 

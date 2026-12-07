@@ -15,13 +15,13 @@ top-level T3 thread, listed in the sidebar, that runs `/wt:pr` in its own worktr
 talk only to you, by message, and you are the only session that asks the user about scope,
 branching, or approach. You never edit code yourself.
 
-**References.** Read on demand (where `<base>` is this skill's directory):
+**References.** Read on demand (where `<skill-dir>` is this skill's directory):
 
-- `<base>/../../references/model-routing.md`: provider/model selection, quota routing, and
-  `wt metrics log` commands. Read before Dispatch.
-- `<base>/references/helpers-and-liveness.md`: full liveness check, scheduled check, helper
+- `<skill-dir>/../../references/model-routing.md`: provider/model selection, quota routing, and
+  `wt metrics log` commands. Read before Plan and before each Dispatch batch.
+- `<skill-dir>/references/helpers-and-liveness.md`: full liveness check, scheduled check, helper
   sessions (screenshot generator), and fix-round recovery.
-- `<base>/references/takeover-and-recovery.md`: taking over from a retired coordinator, legacy
+- `<skill-dir>/references/takeover-and-recovery.md`: taking over from a retired coordinator, legacy
   ledger migration, and rebuilding a missing or mismatched ledger.
 
 **Authorization:** for plans the user has approved, this skill authorizes:
@@ -90,7 +90,7 @@ Check these in order, and stop with the reason at the first one that fails:
    has none, and set its `Coordinator thread:` line to this thread's ID.
 
 **Taking over.** When the first message says to take over from a retired coordinator thread and
-`<container>/.coordinator/handoff.md` exists, read `<base>/references/takeover-and-recovery.md`
+`<container>/.coordinator/handoff.md` exists, read `<skill-dir>/references/takeover-and-recovery.md`
 and follow its steps. A message that starts with `Forwarded from <link>` comes from the retired
 thread: handle the rest as if it had arrived here, from the user when the prefix says
 `(the user)`.
@@ -119,7 +119,7 @@ it as the user's request through the same plan and approval.
 
 The ledger is `<container>/.coordinator/ledger.md`. At the start of every turn, read it, take
 `<container>`, `<main>`, and `<owner>/<repo>` from its header, refresh every row that has a PR
-with one call, then run the liveness check (see `<base>/references/helpers-and-liveness.md`):
+with one call, then run the liveness check (see `<skill-dir>/references/helpers-and-liveness.md`):
 
 ```bash
 gh pr list -R <owner>/<repo> --state open --author @me --limit 100 \
@@ -149,7 +149,7 @@ Header lines: `Repo: <owner>/<repo>`, `Container: <path>`, `Coordinator thread: 
 Decisions go in `<container>/.coordinator/decisions.md` (one dated line each: question, answer,
 actor). Append only; never read it whole, search with `grep -i`. Search `archive.md` with
 `grep` only when asked about past PRs or cleaning up. If the ledger is legacy, missing, or
-mismatched, follow `<base>/references/takeover-and-recovery.md`.
+mismatched, follow `<skill-dir>/references/takeover-and-recovery.md`.
 
 ## 3. What needs the user
 
@@ -212,8 +212,10 @@ or multi-file feature, the default; `xhigh`: unknown cause or risk flag). Don't 
 names; T3 names each worktree branch and `/wt:pr` renames it before pushing. Base is the
 integration branch named in the repo's agent rules files, else the default branch.
 
-Show the plan as a table (default concurrency 3), including planned provider/model from
-`model-routing.md`, write rows as `planned` in the ledger, and wait for approval:
+Read `<skill-dir>/../../references/model-routing.md` and call `orchestrator_capabilities` before
+building the plan. Show the plan as a table (default concurrency 3), including planned
+provider/model from `model-routing.md`, write rows as `planned` in the ledger, and wait for
+approval:
 
 ```
 | PR | Title | Issues | Touches | Base | Provider / Model | Effort | Notes |
@@ -223,17 +225,21 @@ Show the plan as a table (default concurrency 3), including planned provider/mod
 
 ## 5. Dispatch
 
-Read `<base>/../../references/model-routing.md` and call `orchestrator_capabilities` once per
-thread before dispatching. Select the provider, top coding model, and supported `effort` option
-for each approved PR whose dependencies are ready (a stacked PR is ready once its parent's PR
-is open), preferring this coordinator's provider unless Section 3 quota routing shifts it.
+Re-read `orchestrator_capabilities` before each new dispatch batch (and follow
+`<skill-dir>/../../references/model-routing.md`) so long-running coordinators do not act on stale
+quota readings. Invoking `/wt:coordinate` and approving the plan is the user asking for these PR
+threads, so start them with `t3_thread_launch` even though T3 keeps that tool for threads the user
+asks for. Dispatch approved PRs whose dependencies are ready (a stacked PR is ready once its
+parent's PR is open), up to the agreed concurrency count running at once, selecting each PR's
+provider, top coding model, and supported `effort` option (preferring this coordinator's provider
+unless Section 3 quota routing shifts it).
 
 ```
 t3_thread_launch(title: "P1: <title>", message: <brief>,
                  workspaceStrategy: {type: "worktree", baseRef: "origin/<base>",
                                      startFromOrigin: true},
                  modelSelection: {model: <chosen model>, instanceId: <chosen providerInstanceId>,
-                                  options: <[{id: "effort", value: "<effort>"}] if supported>},
+                                  options: <{"effort": "<effort>"} if supported>},
                  delegatedFrom: {environmentId: <environment ID>, threadId: <this thread's ID>,
                                  title: <this thread's title>},
                  clientRequestId: "<repo>-P1-<date>")
@@ -279,15 +285,18 @@ Talk with PR threads using `t3_thread_send` (`mode: "queue"`). Prefixes from PR 
 
 - **Questions:** Answer immediately if settled by the plan, a standing approval, or
   `decisions.md` (and log in `decisions.md`). Otherwise mark `asking`, add to Waiting on the
-  user, and ask. A blocked status is a question.
-- **Screenshots / helper sessions:** Read `<base>/references/helpers-and-liveness.md` for
+  user, and ask. Once the user answers, pass the answer on to the PR thread via `Answer:`, log it
+  in `decisions.md`, and remove it from Waiting on the user. When the user grants a standing
+  approval, record it and its scope under Standing approvals in the ledger and stop asking within
+  that scope. A blocked status is a question.
+- **Screenshots / helper sessions:** Read `<skill-dir>/references/helpers-and-liveness.md` for
   finding/starting `Screenshot generator: <name>`, sending requests, feedback holds, and
   freeing servers. Never open PNGs in the coordinator thread.
 - **Report owed & liveness check:** A row owes a report from dispatch, a fix round, or a
   resend. Clear it on report arrival, liveness escalation, merge, drop, or cancel. Once no row
   owes a report, or the user stops coordinating, delete the scheduled check with
   `delete_scheduled_task` and remove its `Liveness check:` header line from the ledger. Follow
-  `<base>/references/helpers-and-liveness.md` for the per-turn liveness check and scheduled
+  `<skill-dir>/references/helpers-and-liveness.md` for the per-turn liveness check and scheduled
   check.
 
 ## 7. Reports
@@ -312,7 +321,7 @@ Watch each open PR with `watch_pull_request` (never poll; the scheduled liveness
 only timer). On a wake:
 
 - **Failing check caused by the PR** (including preview deploys) or **non-branching conflict:**
-  send a fix round per `<base>/references/helpers-and-liveness.md`. Unrelated failures or
+  send a fix round per `<skill-dir>/references/helpers-and-liveness.md`. Unrelated failures or
   branching conflicts go to the user.
 - **Human review comment:** no action unless the user brings it here. **Bot comment:** ignore.
 - **Closed without merging:** mark `dropped`, unlink with `unlink_pull_request`, settle its PR
@@ -329,10 +338,12 @@ and run `cd <main> && wt gc` (logging removals in `decisions.md`, reporting any 
 tree).
 
 **Ready check:** Run after every report and wake. When the final report is in, screenshots pass
-(or none needed), description matches head, checks pass, and no conflicts exist, run
+(a Screenshots table on the PR, a clean check-only reply, a normal request resolved with no rows,
+or none needed), description matches head, checks pass, and no conflicts exist, run
 `gh pr ready <n> -R <owner>/<repo>`, mark `ready`, and add review/merge to next steps (noting
-you detect merges on the next wake or when told). Skip checks/draft commands if the repo
-doesn't run checks on drafts or support drafts.
+you detect merges on the next wake or when told). If the repo runs no checks on drafts, mark
+ready without waiting for checks (failing checks after ready trigger a fix round). If the repo
+doesn't support drafts, skip `gh pr ready` and `--undo` and keep the rest of the ready check.
 
 ## 9. Status, merge order, and stops
 
@@ -350,4 +361,4 @@ question and append `removed <date>` to `archive.md` after removal.
 - A fix round finds the worktree on the wrong branch or with unexpected changes: stop that PR
   and ask without cleaning it up.
 - The ledger is missing or mismatches GitHub: rebuild per
-  `<base>/references/takeover-and-recovery.md` and confirm before continuing.
+  `<skill-dir>/references/takeover-and-recovery.md` and confirm before continuing.

@@ -31,13 +31,13 @@ it would hold the lock until it stops.
 The wait can outlast a foreground command timeout, so let it run in the background and wait for
 it to finish. If one times out while waiting, run it again through `wt heavy`, never without it.
 
-**Routing and metrics reference.** Read `<base>/../../references/model-routing.md` (where
-`<base>` is this skill's directory) before picking an implementer or logging outcomes.
+**Routing and metrics reference.** Read `<skill-dir>/../../references/model-routing.md` (where
+`<skill-dir>` is this skill's directory) before picking an implementer or logging outcomes.
 
 ## Coordinated runs
 
 When the task says `"Coordinated run for the <name> coordinator"`, read
-`<base>/references/coordinated.md` first and follow every override it defines (messages over
+`<skill-dir>/references/coordinated.md` first and follow every override it defines (messages over
 `t3_thread_send`, never calling your user-question tool, skipping `wt new`, routing screenshot
 requests through the coordinator, draft PRs, and fix rounds). If the brief says
 `"for one fix round only"`, skip sections 1 to 8 below and run only the Fix rounds steps there.
@@ -114,24 +114,33 @@ how hard the change is, then pick one:
 | `high` | A bug whose cause needs tracing, or a feature, including one that edits several files or areas. The default when unsure |
 | `xhigh` | The cause is still unknown after a first look, or the change touches auth, migrations, concurrency, a public API, or money |
 
-Follow Sections 1, 2, and 4 of `references/model-routing.md` to launch the implementer on this
-session's provider (using its top coding model at the chosen effort):
+Follow Sections 1, 2, and 4 of `<skill-dir>/../../references/model-routing.md` to launch the
+implementer on this session's active provider and model (from `orchestrator_capabilities`'s
+`inheritedProviderInstanceId` and `inheritedModel` when in T3 Code, so coordinator-selected
+pools such as `auto` or `fable-5.2` are preserved):
 
-- On Claude Code, spawn native `wt:implementer-<tier>` in the foreground.
-- On Antigravity CLI inside T3 Code, use native `implementer-<tier>` when `<tier>` matches this
-  thread's effort, or `delegate_task` (`isolation: "shared"`, `role: "implementation"`,
-  `mode: "async"`) on `inheritedProviderInstanceId` with explicit `effort` and the instructions
-  from `<base>/../../references/prompts/implementer.md` when explicit `medium` or `xhigh` effort is
-  needed.
-- If custom implementer agents aren't available, fall back to your default subagent (`self` or
-  `general-purpose`) with the instructions from `<base>/../../references/prompts/implementer.md`,
-  note it in the report, and add `"self_fallback"` to `harness_fallbacks` in metrics.
+- On Claude Code running Opus, spawn native `wt:implementer-<tier>` in the foreground. If this
+  thread runs another model (such as Fable), use `delegate_task` (`isolation: "shared"`,
+  `role: "implementation"`, `mode: "async"`) on `inheritedProviderInstanceId` with
+  `inheritedModel`, supported `options: {"effort": "<tier>"}`, and the instructions from
+  `<skill-dir>/../../references/prompts/implementer.md`.
+- On Antigravity CLI inside T3 Code, native `implementer-<tier>` wrappers map to `pro` and carry
+  no `effort` field. Use `delegate_task` (`isolation: "shared"`, `role: "implementation"`,
+  `mode: "async"`) on `inheritedProviderInstanceId` with `inheritedModel`, supported
+  `options: {"effort": "<tier>"}` (for `medium`, `high`, or `xhigh`), and the instructions from
+  `<skill-dir>/../../references/prompts/implementer.md` whenever this thread runs a non-default
+  model/pool or needs an explicit effort tier. Use native `implementer-<tier>` only when `pro` at
+  this thread's effort already matches.
+- If custom implementer agents and `delegate_task` aren't available, fall back to your default
+  subagent (`self` or `general-purpose`) with the instructions from
+  `<skill-dir>/../../references/prompts/implementer.md`, note it in the report, and add
+  `"self_fallback"` to `harness_fallbacks` in metrics.
 
 Give the implementer the worktree path, the restatement, the issue URL and its relevant
 comments, the base branch, and the repo's verification command behind `wt heavy --`
 (`wt heavy -- yarn validate`, `wt heavy -- make check`, ...). Wait for it to finish before
-going on, and keep its model and model family (`anthropic`, `gemini`, `openai`) for Review and
-metrics.
+going on, and keep the actual implementer's model and model family (`anthropic`, `gemini`,
+`openai`) for Review and metrics.
 
 When it returns, check its work rather than its summary: `git log <base>..HEAD` shows the
 commit, and verification passes when you run it yourself through `wt heavy`. If it stopped
@@ -142,7 +151,7 @@ Keep the adjacent problems it noted for the report.
 
 ## 4. Review before anything is published
 
-Follow the **herd-review** skill (`<base>/../herd-review/SKILL.md` / `/wt:herd-review`) on the
+Follow the **herd-review** skill (`<skill-dir>/../herd-review/SKILL.md` / `/wt:herd-review`) on the
 worktree. Hand it:
 
 - the worktree path and the exact diff command (`git diff <base>...HEAD`),

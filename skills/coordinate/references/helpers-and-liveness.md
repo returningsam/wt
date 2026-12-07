@@ -59,7 +59,8 @@ never contact a helper. You do it for them.
   project, no `workspaceStrategy`, and its first request as the message. Leave out
   `modelSelection` to use this coordinator's provider, unless this provider's headroom is below
   30% (in which case pick a mid-tier model on the higher-headroom eligible provider per
-  `<base>/../../references/model-routing.md`).
+  `<skill-dir>/../../references/model-routing.md`, where `<skill-dir>` is the `coordinate` skill
+  directory).
 - **Send and wait.** Send a request with `t3_thread_send` and `mode: "queue"`. Wait for the
   reply with `t3_thread_wait` on the run the send returned. When the wait times out and returns
   `next`, follow it and end the turn. Read the reply with `t3_thread_read`.
