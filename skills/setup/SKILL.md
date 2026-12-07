@@ -32,7 +32,7 @@ fi
 
 The repo must already be in the layout: `$root` ends in `/main` and `$container/worktrees`
 exists. If it isn't, stop and tell the user to close editors and dev servers for the repo
-and exit Claude sessions in it, then run `cd $root && wt migrate` and reopen from
+and exit agent sessions in it, then run `cd $root && wt migrate` and reopen from
 `$root/main`.
 
 If git commands in `$root` fail with "must be run in a work tree", check
@@ -110,10 +110,11 @@ old title (often `main`). If its title differs from `name`, offer to rename it. 
 `t3 project rename <workspace root> <name>` if the `t3` CLI is available; otherwise tell the
 user to rename it in the project's settings. Never write to `state.sqlite` directly.
 
-## 5. Earlier compaction in the project folder
+## 5. Earlier compaction in the project folder (Claude Code)
 
-Check whether any settings layer already sets the compaction window. Older versions of this
-skill wrote it in `main/`, so check both folders:
+When Claude Code is installed or used in this repo, check whether any settings layer already
+sets its compaction window. Otherwise skip this section. Older versions of this skill wrote it
+in `main/`, so check both folders:
 
 ```bash
 target=${target:-$container}

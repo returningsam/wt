@@ -1,0 +1,47 @@
+# Taking over, legacy ledger migration, and ledger recovery (`/wt:coordinate`)
+
+## Taking over from a retired coordinator
+
+When the first message says to take over from a thread link, that thread's title starts with
+`Coordinator (retired)`, and `<container>/.coordinator/handoff.md` exists, the retired thread
+handed you the role with `/wt:coordinate-handoff`. After the Take the role checks:
+
+1. Read `handoff.md`, then the ledger. If an older version of this skill wrote the ledger,
+   convert it to the format in The ledger: a row with a task ID takes its thread ID from
+   `handoff.md`, and a row owes a report when its status is `running` or `fixing` or the note
+   says so. Then run the turn-start routine, and tell the user which wt version you run, from
+   `handoff.md`.
+2. Link each open PR to this thread with `link_pull_requests` and watch it with
+   `watch_pull_request`. Wakes during the handoff were lost, so run the ready check for each
+   and act on a failing check or a conflict as Follow the PRs says. Start the scheduled check
+   if any row owes a report (see `helpers-and-liveness.md`).
+3. Send every row with a live PR thread, including `delegate_task` children of an older
+   version, `Coordinator moved: <this thread's ID>`, then the line "Send questions, status,
+   screenshots, and reports to <this thread's ID> with `t3_thread_send`, never your
+   user-question tool."
+4. Copy the note's detail for each open question into Waiting on the user. Log the takeover in
+   `decisions.md` and delete `handoff.md`, so a restart doesn't repeat these steps.
+5. Ask the user each question in Waiting on the user once, in one user-question tool call.
+
+## Legacy ledger migration
+
+A ledger from an older version of this skill may still have a Decisions section, or rows for
+merged and dropped PRs. Move them out before the refresh, with shell rather than by reading
+them: find the section's line range with `grep -n '^#'`, append it with `sed -n '<a>,<b>p'
+ledger.md >> decisions.md`, then delete that range from the ledger with `sed -i ''`. Do the
+same for the merged and dropped rows into `archive.md`, dating any row that has no date with
+today's date.
+
+## Rebuilding a missing or mismatched ledger
+
+When the ledger is missing or doesn't match the PRs on GitHub:
+
+1. First move any old Decisions section and merged or dropped rows out as Legacy ledger
+   migration describes.
+2. Rebuild `ledger.md`, starting with its header, with open PRs only, from
+   `gh pr list -R <owner>/<repo> --state open --author @me --limit 100 --json number,title,url,isDraft,headRefName,baseRefName`
+   and the open PR threads, with draft PRs as `pr-open` and the rest as `ready`.
+3. Find the scheduled check in `list_scheduled_tasks` by its exact title
+   (`Liveness check: <name>`), and delete any duplicate.
+4. Never rebuild `decisions.md`.
+5. Show the user what you rebuilt, and continue once they confirm.

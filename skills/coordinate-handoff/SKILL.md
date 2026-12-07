@@ -13,7 +13,7 @@ Run this in the repo's coordinator thread, titled `Coordinator: <name>`. It hand
 new coordinator thread, for one of two reasons: this thread's context is long or stale, or the
 wt plugin was updated and the coordinator should run the new /wt:coordinate. This thread may
 hold an older /wt:coordinate in its context, so read the installed one where this skill says
-to. The installed one is `<base>/../coordinate/SKILL.md`, where `<base>` is this skill's base
+to. The installed one is `<skill-dir>/../coordinate/SKILL.md`, where `<skill-dir>` is this skill's
 directory.
 
 **Authorization:** invoking this skill authorizes writing the ledger and
@@ -35,17 +35,19 @@ ID as `currentThreadId`, and its row gives the title. If the title starts with `
 
 - The title is `Coordinator: <name>`.
 - `<container>/.coordinator/ledger.md` exists. Take `<owner>/<repo>` from its header.
-- This session runs the installed plugin: `version` in `<base>/../../.claude-plugin/plugin.json`
-  matches wt's version in `claude plugin list`. If they differ, this session loaded an older
-  plugin. Tell the user to restart this thread and run /wt:coordinate-handoff again.
+- Record the installed wt version from `<skill-dir>/../../.claude-plugin/plugin.json` (or
+  `<skill-dir>/../../plugin.json` when present). On Claude Code, verify that `version` matches wt's
+  version in `claude plugin list`; if they differ, this session loaded an older plugin, so tell
+  the user to restart this thread and run `/wt:coordinate-handoff` again.
 
 ## 2. Bring the ledger current
 
-Read the installed /wt:coordinate's The ledger and PR threads' messages sections. Run the
-turn-start routine they describe, the PR refresh and the liveness check, but only to update the
-ledger. Anything it would send a PR thread, answer, or ask the user goes in the handoff note
-instead. Don't act on a merge or close the refresh finds, and leave that row's status as it
-was, so the new coordinator's own refresh handles it under Follow the PRs.
+Read the installed `/wt:coordinate`'s `The ledger` section (`<skill-dir>/../coordinate/SKILL.md`)
+and `The liveness check` section (`<skill-dir>/../coordinate/references/helpers-and-liveness.md`).
+Run the turn-start routine they describe, the PR refresh and the liveness check, but only to
+update the ledger. Anything it would send a PR thread, answer, or ask the user goes in the
+handoff note instead. Don't act on a merge or close the refresh finds, and leave that row's
+status as it was, so the new coordinator's own refresh handles it under Follow the PRs.
 
 Then write the ledger in the format The ledger gives, rewriting what an older version wrote:
 the header's `Coordinator thread:` line names this thread, and each row has its PR thread's ID
@@ -95,8 +97,9 @@ If it still fails, search with `t3_thread_search` for a thread titled `Coordinat
 other than this one, skipping archived threads. If one exists, the launch worked, so carry on
 with it. Otherwise undo the handoff, which resumes this thread's role: rename it back to
 `Coordinator: <name>`, link and watch each open PR again, recreate the scheduled check as
-/wt:coordinate's The scheduled check says if any row owes a report, delete `handoff.md`, and
-report the error. A later attempt gets a new `clientRequestId`.
+`<skill-dir>/../coordinate/references/helpers-and-liveness.md`'s `The scheduled check` says if any
+row owes a report, delete `handoff.md`, and report the error. A later attempt gets a new
+`clientRequestId`.
 
 Once the new thread exists, set the ledger header's `Coordinator thread:` line to its ID with
 `sed -i ''` on that one line, since the new coordinator may already be writing the ledger. Tell
@@ -123,8 +126,8 @@ here.
 
 ## Stops
 
-- The title isn't `Coordinator: <name>`, the ledger is missing, or the plugin versions differ
-  (see Check the role).
+- The title isn't `Coordinator: <name>`, the ledger is missing, or (on Claude Code) the plugin
+  versions differ (see Check the role).
 - The refresh's `gh` call fails for a reason a retry won't fix. Stop before releasing anything,
   and report the actual output.
 - `t3_thread_launch` fails after the retry and no new coordinator thread exists. Undo as Start

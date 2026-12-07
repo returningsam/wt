@@ -1,0 +1,762 @@
+#!/usr/bin/env python3
+# Usage: wt metrics <log|report|path> [args...]
+#
+# Local outcome tracking for /wt:coordinate, /wt:pr, and /wt:herd-review.
+# Stores append-only JSONL under ${WT_STATE_DIR:-${XDG_STATE_HOME:-~/.local/state}/wt}/metrics.jsonl.
+#
+#   wt metrics log <dispatch|review|pr_outcome> [--json '<obj>' | --file <path> | -]
+#   wt metrics report [--days <N>] [--repo <name>] [--json]
+#   wt metrics path
+
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime
+import fcntl
+import json
+import math
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+EVENT_TYPES = ("dispatch", "review", "pr_outcome")
+REVIEWER_INT_FIELDS = ("proposed", "blocking", "worth_fixing", "rejected", "nits", "unique_confirmed")
+PR_OUTCOME_INT_FIELDS = ("fix_rounds", "review_blocking_applied", "review_worth_fixing_applied")
+
+
+def state_dir() -> Path:
+    override = os.environ.get("WT_STATE_DIR")
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get("XDG_STATE_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "state"
+    return base / "wt"
+
+
+def metrics_file() -> Path:
+    return state_dir() / "metrics.jsonl"
+
+
+def now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_ts(raw: Any) -> datetime.datetime | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"invalid JSON constant: {token}")
+
+
+def _is_non_negative_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def validate_payload(event_type: str, obj: dict[str, Any]) -> None:
+    if event_type == "dispatch":
+        headroom = obj.get("headroom")
+        if headroom is not None:
+            if not isinstance(headroom, dict):
+                raise SystemExit("wt metrics log: dispatch.headroom must be an object")
+            for k, v in headroom.items():
+                if not isinstance(k, str):
+                    raise SystemExit("wt metrics log: dispatch.headroom keys must be strings")
+                if isinstance(v, dict):
+                    left = v.get("left")
+                    if left is not None and not _is_finite_number(left):
+                        raise SystemExit(f"wt metrics log: dispatch.headroom[{k!r}].left must be a finite number")
+                elif v is not None and not _is_finite_number(v):
+                    raise SystemExit(f"wt metrics log: dispatch.headroom[{k!r}] must be a number or object")
+    elif event_type == "review":
+        for field in ("diff_lines", "reviewer_count", "total_confirmed"):
+            val = obj.get(field)
+            if val is not None and not _is_non_negative_int(val):
+                raise SystemExit(f"wt metrics log: review.{field} must be a non-negative integer")
+        reviewers = obj.get("reviewers")
+        if reviewers is not None:
+            if not isinstance(reviewers, list) or not all(isinstance(r, dict) for r in reviewers):
+                raise SystemExit("wt metrics log: review.reviewers must be a list of objects")
+            for idx, r in enumerate(reviewers):
+                for field in REVIEWER_INT_FIELDS:
+                    val = r.get(field)
+                    if val is not None and not _is_non_negative_int(val):
+                        raise SystemExit(
+                            f"wt metrics log: review.reviewers[{idx}].{field} must be a non-negative integer"
+                        )
+    elif event_type == "pr_outcome":
+        for field in PR_OUTCOME_INT_FIELDS:
+            val = obj.get(field)
+            if val is not None and not _is_non_negative_int(val):
+                raise SystemExit(f"wt metrics log: pr_outcome.{field} must be a non-negative integer")
+        fallbacks = obj.get("harness_fallbacks")
+        if fallbacks is not None:
+            if not isinstance(fallbacks, list) or not all(isinstance(f, str) for f in fallbacks):
+                raise SystemExit("wt metrics log: pr_outcome.harness_fallbacks must be a list of strings")
+
+
+def load_payload(args: argparse.Namespace) -> dict[str, Any]:
+    if args.json is not None:
+        raw = args.json
+    elif args.file is not None:
+        raw = Path(args.file).read_text(encoding="utf-8")
+    else:
+        raw = sys.stdin.read()
+    try:
+        obj = json.loads(raw, parse_constant=_reject_json_constant)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise SystemExit(f"wt metrics log: invalid JSON: {exc}") from exc
+    if not isinstance(obj, dict):
+        raise SystemExit("wt metrics log: payload must be a JSON object")
+    validate_payload(args.event_type, obj)
+    return obj
+
+
+def cmd_log(args: argparse.Namespace) -> int:
+    payload = load_payload(args)
+    payload["type"] = args.event_type
+    payload.setdefault("ts", now_iso())
+
+    target = metrics_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = target.parent / "metrics.lock"
+    line = json.dumps(payload, separators=(",", ":"), sort_keys=True, allow_nan=False) + "\n"
+
+    with lock_path.open("a+", encoding="utf-8") as lock_handle:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+        try:
+            with target.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+                handle.flush()
+        finally:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+    return 0
+
+
+def read_events(days: int, repo: str | None) -> list[dict[str, Any]]:
+    path = metrics_file()
+    if not path.exists():
+        return []
+    cutoff = None
+    if days > 0:
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)
+
+    events: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                ev = json.loads(text, parse_constant=_reject_json_constant)
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if repo and ev.get("repo") != repo:
+                continue
+            if cutoff is not None:
+                ts = parse_ts(ev.get("ts"))
+                if ts is not None and ts < cutoff:
+                    continue
+            events.append(ev)
+    return events
+
+
+def min_headroom_for(ev: dict[str, Any]) -> float | None:
+    headroom = ev.get("headroom")
+    if not isinstance(headroom, dict) or not headroom:
+        return None
+    chosen_provider = ev.get("chosen_provider")
+    chosen_model = ev.get("chosen_model")
+    candidates: list[str] = []
+    if isinstance(chosen_provider, str) and chosen_provider:
+        if isinstance(chosen_model, str) and chosen_model:
+            candidates.append(f"{chosen_provider}:{chosen_model}")
+        candidates.append(chosen_provider)
+    for key in candidates:
+        if key not in headroom:
+            continue
+        entry = headroom[key]
+        val = entry.get("left") if isinstance(entry, dict) else entry
+        if _is_finite_number(val):
+            return float(val)
+    return None
+
+
+def safe_int(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return max(0, value)
+    if isinstance(value, float):
+        return max(0, int(value)) if math.isfinite(value) else 0
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isdigit():
+            return int(stripped)
+    return 0
+
+
+def valid_pr_url(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    url = raw.strip()
+    if url.startswith("https://") or url.startswith("http://"):
+        return url
+    return ""
+
+
+def _merge_pr_states(dst: dict[str, Any], src: dict[str, Any]) -> None:
+    dst["events"].update(src["events"])
+    dst["fix_rounds"] = max(dst["fix_rounds"], src["fix_rounds"])
+    dst["blocking_applied"] = max(dst["blocking_applied"], src["blocking_applied"])
+    dst["worth_fixing_applied"] = max(dst["worth_fixing_applied"], src["worth_fixing_applied"])
+    dst["harness_fallbacks"].update(src["harness_fallbacks"])
+    if not dst["pr_url"] and src["pr_url"]:
+        dst["pr_url"] = src["pr_url"]
+    if not dst["pr_thread_id"] and src["pr_thread_id"]:
+        dst["pr_thread_id"] = src["pr_thread_id"]
+    if src.get("has_authoritative_attr") and not dst.get("has_authoritative_attr"):
+        dst["provider"] = src["provider"]
+        dst["model"] = src["model"]
+        dst["effort"] = src["effort"]
+        dst["has_authoritative_attr"] = True
+    else:
+        if dst["provider"] == "unknown" and src["provider"] != "unknown":
+            dst["provider"] = src["provider"]
+        if dst["model"] == "unknown" and src["model"] != "unknown":
+            dst["model"] = src["model"]
+        if dst["effort"] == "unknown" and src["effort"] != "unknown":
+            dst["effort"] = src["effort"]
+
+
+def build_summary(events: list[dict[str, Any]], days: int, repo: str | None) -> dict[str, Any]:
+    dispatches = [e for e in events if e.get("type") == "dispatch"]
+    reviews = [e for e in events if e.get("type") == "review"]
+    outcomes = [e for e in events if e.get("type") == "pr_outcome"]
+
+    # 1. Routing & quota scorecard
+    routing_buckets: dict[tuple[str, str], dict[str, Any]] = {}
+    for ev in dispatches:
+        provider = str(ev.get("chosen_provider") or "unknown")
+        reason = str(ev.get("routing_reason") or "unknown")
+        bucket = routing_buckets.setdefault(
+            (provider, reason), {"provider": provider, "reason": reason, "count": 0, "headrooms": []}
+        )
+        bucket["count"] += 1
+        hr = min_headroom_for(ev)
+        if hr is not None:
+            bucket["headrooms"].append(hr)
+
+    routing_rows = []
+    for (_prov, _reason), b in sorted(routing_buckets.items()):
+        avg_hr = round(sum(b["headrooms"]) / len(b["headrooms"]), 1) if b["headrooms"] else None
+        routing_rows.append(
+            {
+                "provider": b["provider"],
+                "reason": b["reason"],
+                "count": b["count"],
+                "avg_headroom": avg_hr,
+            }
+        )
+
+    rate_limits_by_provider: collections.Counter[str] = collections.Counter()
+    harness_fallbacks: collections.Counter[str] = collections.Counter()
+
+    # 2. PR quality by (provider, model, effort)
+    pr_states: dict[int, dict[str, Any]] = {}
+    url_to_id: dict[tuple[str, str], int] = {}
+    thread_to_id: dict[tuple[str, str], int] = {}
+    open_key_to_id: dict[tuple[str, str], int] = {}
+    next_pr_id = 0
+
+    def repoint(old_id: int, new_id: int) -> None:
+        for mapping in (url_to_id, thread_to_id, open_key_to_id):
+            for k, v in list(mapping.items()):
+                if v == old_id:
+                    mapping[k] = new_id
+
+    for ev in outcomes:
+        provider = str(ev.get("provider") or "unknown")
+        model = str(ev.get("implementer_model") or ev.get("model") or "unknown")
+        effort = str(ev.get("effort") or "unknown")
+        event_kind = str(ev.get("event") or "unknown")
+        if event_kind == "rate_limited":
+            rate_limits_by_provider[provider] += 1
+
+        repo_name = str(ev.get("repo") or "")
+        pr_thread_id = str(ev.get("pr_thread_id") or "").strip()
+        pr_url = valid_pr_url(ev.get("pr_url"))
+        pr_key = str(ev.get("pr_key") or "").strip()
+
+        matched_ids: list[int] = []
+        if pr_url and (repo_name, pr_url) in url_to_id:
+            matched_ids.append(url_to_id[(repo_name, pr_url)])
+        if pr_thread_id and (repo_name, pr_thread_id) in thread_to_id:
+            tid = thread_to_id[(repo_name, pr_thread_id)]
+            if tid not in matched_ids:
+                matched_ids.append(tid)
+        if pr_key and (repo_name, pr_key) in open_key_to_id:
+            kid = open_key_to_id[(repo_name, pr_key)]
+            existing = pr_states.get(kid)
+            if existing is not None:
+                is_closed = bool(existing["events"] & {"merged", "dropped"})
+                url_conflict = bool(pr_url and existing["pr_url"] and existing["pr_url"] != pr_url)
+                thread_conflict = bool(
+                    pr_thread_id and existing["pr_thread_id"] and existing["pr_thread_id"] != pr_thread_id
+                )
+                if not is_closed and not url_conflict and not thread_conflict and kid not in matched_ids:
+                    matched_ids.append(kid)
+
+        if not matched_ids:
+            next_pr_id += 1
+            canon_id = next_pr_id
+            pr_states[canon_id] = {
+                "provider": provider,
+                "model": model,
+                "effort": effort,
+                "has_authoritative_attr": False,
+                "pr_url": pr_url,
+                "pr_thread_id": pr_thread_id,
+                "events": set(),
+                "fix_rounds": 0,
+                "blocking_applied": 0,
+                "worth_fixing_applied": 0,
+                "harness_fallbacks": set(),
+            }
+        else:
+            canon_id = matched_ids[0]
+            for other_id in matched_ids[1:]:
+                if other_id == canon_id or other_id not in pr_states:
+                    continue
+                other = pr_states.pop(other_id)
+                _merge_pr_states(pr_states[canon_id], other)
+                repoint(other_id, canon_id)
+
+        st = pr_states[canon_id]
+        if pr_url:
+            st["pr_url"] = pr_url
+            url_to_id[(repo_name, pr_url)] = canon_id
+        if pr_thread_id:
+            st["pr_thread_id"] = pr_thread_id
+            thread_to_id[(repo_name, pr_thread_id)] = canon_id
+        if pr_key:
+            if event_kind in ("merged", "dropped"):
+                if open_key_to_id.get((repo_name, pr_key)) == canon_id:
+                    open_key_to_id.pop((repo_name, pr_key), None)
+            else:
+                open_key_to_id[(repo_name, pr_key)] = canon_id
+
+        if event_kind in ("opened", "merged"):
+            if provider != "unknown":
+                st["provider"] = provider
+            if model != "unknown":
+                st["model"] = model
+            if effort != "unknown":
+                st["effort"] = effort
+            st["has_authoritative_attr"] = True
+        else:
+            if st["provider"] == "unknown" and provider != "unknown":
+                st["provider"] = provider
+            if st["model"] == "unknown" and model != "unknown":
+                st["model"] = model
+            if st["effort"] == "unknown" and effort != "unknown":
+                st["effort"] = effort
+
+        st["events"].add(event_kind)
+        raw_fallbacks = ev.get("harness_fallbacks")
+        if isinstance(raw_fallbacks, list):
+            for fb in raw_fallbacks:
+                if isinstance(fb, str) and fb:
+                    st["harness_fallbacks"].add(fb)
+        if _is_non_negative_int(ev.get("fix_rounds")):
+            st["fix_rounds"] = max(st["fix_rounds"], ev["fix_rounds"])
+        elif event_kind == "fix_round":
+            st["fix_rounds"] += 1
+        if _is_non_negative_int(ev.get("review_blocking_applied")):
+            st["blocking_applied"] = max(st["blocking_applied"], ev["review_blocking_applied"])
+        if _is_non_negative_int(ev.get("review_worth_fixing_applied")):
+            st["worth_fixing_applied"] = max(
+                st["worth_fixing_applied"], ev["review_worth_fixing_applied"]
+            )
+
+    pr_buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for st in pr_states.values():
+        for fb in st["harness_fallbacks"]:
+            harness_fallbacks[fb] += 1
+        k = (st["provider"], st["model"], st["effort"])
+        b = pr_buckets.setdefault(
+            k,
+            {
+                "provider": k[0],
+                "model": k[1],
+                "effort": k[2],
+                "prs": 0,
+                "opened": 0,
+                "merged": 0,
+                "stopped": 0,
+                "dropped": 0,
+                "rate_limited": 0,
+                "fix_rounds_total": 0,
+            },
+        )
+        b["prs"] += 1
+        evs = st["events"]
+        if "opened" in evs or "merged" in evs:
+            b["opened"] += 1
+        if "merged" in evs:
+            b["merged"] += 1
+        if "stopped" in evs:
+            b["stopped"] += 1
+        if "dropped" in evs:
+            b["dropped"] += 1
+        if "rate_limited" in evs:
+            b["rate_limited"] += 1
+        b["fix_rounds_total"] += st["fix_rounds"]
+
+    pr_rows = []
+    for _k, b in sorted(pr_buckets.items()):
+        pr_rows.append(
+            {
+                "provider": b["provider"],
+                "model": b["model"],
+                "effort": b["effort"],
+                "prs": b["prs"],
+                "opened": b["opened"],
+                "merged": b["merged"],
+                "stopped": b["stopped"],
+                "dropped": b["dropped"],
+                "rate_limited": b["rate_limited"],
+                "avg_fix_rounds": round(b["fix_rounds_total"] / b["prs"], 2) if b["prs"] else 0.0,
+            }
+        )
+
+    # 3. Review diversity scorecard
+    rev_buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
+    mixed_count3_confirmed = 0
+    mixed_count3_non_impl_unique = 0
+    pi_local_runs = 0
+    pi_local_fallbacks = 0
+
+    for ev in reviews:
+        raw_reviewers = ev.get("reviewers")
+        if not isinstance(raw_reviewers, list):
+            continue
+        impl_family = ev.get("implementer_family")
+        is_mixed = bool(ev.get("mixed"))
+        reviewer_count = safe_int(ev.get("reviewer_count"))
+
+        ev_unique_sum = 0
+        ev_shared_sum = 0
+        ev_max_confirmed = 0
+        ev_non_impl_unique = 0
+
+        for r in raw_reviewers:
+            if not isinstance(r, dict):
+                continue
+            family = str(r.get("family") or "unknown")
+            model = str(r.get("model") or "unknown")
+            lens = str(r.get("lens") or "unknown").strip().lower() or "unknown"
+            provider = str(r.get("provider") or "")
+            fallback = r.get("fallback")
+            if isinstance(fallback, str) and fallback:
+                harness_fallbacks[fallback] += 1
+
+            if provider == "pi-local" or family == "local" or (isinstance(fallback, str) and "pi_local" in fallback):
+                pi_local_runs += 1
+                if fallback:
+                    pi_local_fallbacks += 1
+
+            proposed = safe_int(r.get("proposed"))
+            blocking = safe_int(r.get("blocking"))
+            worth = safe_int(r.get("worth_fixing"))
+            rejected = safe_int(r.get("rejected"))
+            nits = safe_int(r.get("nits"))
+            unique_confirmed = safe_int(r.get("unique_confirmed"))
+            confirmed = blocking + worth
+
+            b = rev_buckets.setdefault(
+                (family, model, lens),
+                {
+                    "family": family,
+                    "model": model,
+                    "lens": lens,
+                    "runs": 0,
+                    "proposed": 0,
+                    "blocking": 0,
+                    "worth_fixing": 0,
+                    "rejected": 0,
+                    "nits": 0,
+                    "unique_confirmed": 0,
+                },
+            )
+            b["runs"] += 1
+            b["proposed"] += proposed
+            b["blocking"] += blocking
+            b["worth_fixing"] += worth
+            b["rejected"] += rejected
+            b["nits"] += nits
+            b["unique_confirmed"] += unique_confirmed
+
+            if is_mixed and reviewer_count == 3:
+                bounded_unique = min(unique_confirmed, confirmed)
+                ev_unique_sum += bounded_unique
+                ev_shared_sum += max(0, confirmed - bounded_unique)
+                ev_max_confirmed = max(ev_max_confirmed, confirmed)
+                if impl_family and family != impl_family and family != "local":
+                    ev_non_impl_unique += bounded_unique
+
+        if is_mixed and reviewer_count == 3:
+            explicit_total = ev.get("total_confirmed")
+            if _is_non_negative_int(explicit_total):
+                ev_total = explicit_total
+            else:
+                ev_total = max(ev_max_confirmed, ev_unique_sum + (ev_shared_sum + 1) // 2)
+            mixed_count3_confirmed += ev_total
+            mixed_count3_non_impl_unique += ev_non_impl_unique
+
+    review_rows = []
+    for _k, b in sorted(rev_buckets.items()):
+        confirmed = b["blocking"] + b["worth_fixing"]
+        decided = confirmed + b["rejected"]
+        precision = round((confirmed / decided) * 100, 1) if decided > 0 else None
+        review_rows.append(
+            {
+                **b,
+                "confirmed": confirmed,
+                "decided": decided,
+                "precision_pct": precision,
+            }
+        )
+
+    # 4. Tuning signals
+    signals: list[str] = []
+    for prov, cnt in sorted(rate_limits_by_provider.items()):
+        signals.append(
+            f"{prov} hit {cnt} rate_limited event(s): consider raising its hard floor above 15% or lowering the 25-point spill gap."
+        )
+    if mixed_count3_confirmed >= 10:
+        share = round((mixed_count3_non_impl_unique / mixed_count3_confirmed) * 100, 1)
+        if share >= 25.0:
+            signals.append(
+                f"Non-implementer families produced {share}% of confirmed catches on 3-reviewer runs ({mixed_count3_non_impl_unique}/{mixed_count3_confirmed}): consider testing mixed reviews at count=2."
+            )
+    for row in review_rows:
+        if row["decided"] >= 10 and row["precision_pct"] is not None and row["precision_pct"] < 35.0:
+            signals.append(
+                f"{row['family']}/{row['model']} on lens '{row['lens']}' has {row['precision_pct']}% precision ({row['confirmed']}/{row['decided']}): tighten the lens prompt or adjust the model tier."
+            )
+    if pi_local_runs >= 5:
+        fb_rate = round((pi_local_fallbacks / pi_local_runs) * 100, 1)
+        if fb_rate > 20.0:
+            signals.append(
+                f"pi-local fallback rate is {fb_rate}% ({pi_local_fallbacks}/{pi_local_runs}): consider lowering the 300-line small-diff cutoff."
+            )
+    for fb, cnt in harness_fallbacks.most_common():
+        if cnt >= 2:
+            signals.append(f"Recurring fallback '{fb}' occurred {cnt} time(s): investigate the provider-agnostic skill gap.")
+
+    return {
+        "window_days": days,
+        "repo": repo,
+        "counts": {
+            "dispatches": len(dispatches),
+            "reviews": len(reviews),
+            "pr_outcomes": len(outcomes),
+        },
+        "routing": routing_rows,
+        "rate_limits_by_provider": dict(rate_limits_by_provider),
+        "pr_quality": pr_rows,
+        "review_diversity": review_rows,
+        "mixed_count3": {
+            "confirmed": mixed_count3_confirmed,
+            "non_implementer_unique": mixed_count3_non_impl_unique,
+            "non_implementer_unique_pct": (
+                round((mixed_count3_non_impl_unique / mixed_count3_confirmed) * 100, 1)
+                if mixed_count3_confirmed > 0
+                else None
+            ),
+        },
+        "pi_local": {
+            "runs": pi_local_runs,
+            "fallbacks": pi_local_fallbacks,
+            "fallback_pct": round((pi_local_fallbacks / pi_local_runs) * 100, 1) if pi_local_runs > 0 else None,
+        },
+        "harness_fallbacks": dict(harness_fallbacks),
+        "signals": signals,
+    }
+
+
+def format_table(headers: list[str], rows: list[list[str]]) -> str:
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], len(cell))
+    fmt = "  ".join(f"{{:<{w}}}" for w in widths)
+    out = [fmt.format(*headers), fmt.format(*["-" * w for w in widths])]
+    for row in rows:
+        out.append(fmt.format(*row))
+    return "\n".join(out)
+
+
+def render_text(summary: dict[str, Any]) -> str:
+    scope = f"last {summary['window_days']}d" if summary["window_days"] > 0 else "all time"
+    if summary["repo"]:
+        scope += f", repo={summary['repo']}"
+    counts = summary["counts"]
+    lines = [
+        f"wt metrics report ({scope})",
+        f"Events: {counts['dispatches']} dispatches, {counts['reviews']} reviews, {counts['pr_outcomes']} PR outcomes",
+        "",
+    ]
+
+    lines.append("1. Routing and quota")
+    if summary["routing"]:
+        rows = [
+            [
+                r["provider"],
+                r["reason"],
+                str(r["count"]),
+                f"{r['avg_headroom']}%" if r["avg_headroom"] is not None else "n/a",
+                str(summary["rate_limits_by_provider"].get(r["provider"], 0)),
+            ]
+            for r in summary["routing"]
+        ]
+        lines.append(format_table(["Provider", "Reason", "Dispatches", "Avg left", "Rate limits"], rows))
+    else:
+        lines.append("  No dispatch events recorded.")
+    lines.append("")
+
+    lines.append("2. PR quality by provider/model/effort")
+    if summary["pr_quality"]:
+        rows = [
+            [
+                r["provider"],
+                r["model"],
+                r["effort"],
+                str(r["prs"]),
+                str(r["opened"]),
+                str(r["merged"]),
+                str(r["stopped"]),
+                str(r["rate_limited"]),
+                str(r["avg_fix_rounds"]),
+            ]
+            for r in summary["pr_quality"]
+        ]
+        lines.append(
+            format_table(
+                ["Provider", "Model", "Effort", "PRs", "Opened", "Merged", "Stopped", "429s", "Avg fixes"],
+                rows,
+            )
+        )
+    else:
+        lines.append("  No PR outcome events recorded.")
+    lines.append("")
+
+    lines.append("3. Review diversity by family/model/lens")
+    if summary["review_diversity"]:
+        rows = [
+            [
+                r["family"],
+                r["model"],
+                r["lens"],
+                str(r["runs"]),
+                str(r["proposed"]),
+                str(r["blocking"]),
+                str(r["worth_fixing"]),
+                str(r["rejected"]),
+                f"{r['precision_pct']}%" if r["precision_pct"] is not None else "n/a",
+                str(r["unique_confirmed"]),
+            ]
+            for r in summary["review_diversity"]
+        ]
+        lines.append(
+            format_table(
+                ["Family", "Model", "Lens", "Runs", "Prop", "Block", "Fix", "Rej", "Prec", "Unique"],
+                rows,
+            )
+        )
+        mc3 = summary["mixed_count3"]
+        if mc3["confirmed"] > 0:
+            lines.append(
+                f"  Mixed 3-reviewer non-implementer unique catch share: {mc3['non_implementer_unique_pct']}% ({mc3['non_implementer_unique']}/{mc3['confirmed']})"
+            )
+        pl = summary["pi_local"]
+        if pl["runs"] > 0:
+            lines.append(f"  pi-local fallback rate: {pl['fallback_pct']}% ({pl['fallbacks']}/{pl['runs']})")
+    else:
+        lines.append("  No review events recorded.")
+    lines.append("")
+
+    lines.append("4. Tuning signals")
+    if summary["signals"]:
+        for sig in summary["signals"]:
+            lines.append(f"  - {sig}")
+    else:
+        lines.append("  No thresholds triggered yet.")
+    return "\n".join(lines)
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    events = read_events(args.days, args.repo)
+    summary = build_summary(events, args.days, args.repo)
+    if args.json:
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    else:
+        print(render_text(summary))
+    return 0
+
+
+def cmd_path(_args: argparse.Namespace) -> int:
+    print(metrics_file())
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="wt metrics")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_log = sub.add_parser("log", help="append one metric event")
+    p_log.add_argument("event_type", choices=EVENT_TYPES)
+    p_log.add_argument("stdin_dash", nargs="?", choices=("-",), help="read payload from stdin")
+    src = p_log.add_mutually_exclusive_group()
+    src.add_argument("--json", help="JSON object payload")
+    src.add_argument("--file", help="path to JSON payload file")
+    p_log.set_defaults(func=cmd_log)
+
+    p_rep = sub.add_parser("report", help="summarize recorded outcomes")
+    p_rep.add_argument("--days", type=int, default=30, help="window in days (0 = all time)")
+    p_rep.add_argument("--repo", help="filter to one repo name")
+    p_rep.add_argument("--json", action="store_true", help="output JSON summary")
+    p_rep.set_defaults(func=cmd_report)
+
+    p_path = sub.add_parser("path", help="print metrics.jsonl path")
+    p_path.set_defaults(func=cmd_path)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

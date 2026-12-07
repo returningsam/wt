@@ -87,8 +87,9 @@ found. gc already checks the merged bucket.
 
 Remove the merged bucket first (see Remove). Then print one compact table per bucket, merged
 included so the user sees what went. Columns are worktree dir name, branch, PR link, last
-activity, and the reason for the bucket. Then use `AskUserQuestion` with
-`multiSelect: true`: one question for safe-to-remove (all listed) and one for
+activity, and the reason for the bucket. Then use your multi-select user-question tool
+(`AskUserQuestion` with `multiSelect: true`, or `ask_question` with `is_multi_select: true`):
+one question for safe-to-remove (all listed) and one for
 needs-a-decision. With more than 4 in a bucket, offer "all of them", "none", and "let me
 list them" instead of one option per worktree.
 

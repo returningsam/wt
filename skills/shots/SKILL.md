@@ -84,9 +84,10 @@ for this repo, with absolute paths so they run from any folder:
 An env manager can override variables set before it. `mise exec` did, which broke the API
 proxy until the ports went inside it: `mise exec -- env PORT=… <cmd>`.
 
-**The capture script.** Use the repo's own when it has one. Look in `<main>/CLAUDE.md`,
-`<main>/AGENTS.md` and the task runner's config, reading them yourself, since a session started
-in the container doesn't load them. Run the task runner (for example `mise run shots`) from the
+**The capture script.** Use the repo's own when it has one. Look in the repo's agent rules
+files (`<main>/CLAUDE.md`, `<main>/AGENTS.md`, `<main>/GEMINI.md`) and the task runner's
+config, reading them yourself, since a session started in the container doesn't load them. Run
+the task runner (for example `mise run shots`) from the
 runner worktree. Older commits don't have the script, so keep a copy from `origin/<base>` in
 the runner folder, with `node_modules` linked to the runner worktree's. When the repo has none,
 write one with Playwright in the runner folder that follows the rules under Capture.
@@ -298,8 +299,9 @@ in the reply.
 ## 8. Reply
 
 When the request came from a T3 thread, your last message of the turn is the reply; the
-requester waits on that run and reads it. When it came through `SendMessage`, send the reply
-with `SendMessage` to the sender. When the user asked, reply in the chat.
+requester waits on that run and reads it. When it came through peer messaging outside T3
+(`SendMessage` or `send_message`), send the reply back to the sender. When the user asked,
+reply in the chat.
 
 The first line is the PR link, as its full URL. Then, leaving out every line with nothing to
 say:

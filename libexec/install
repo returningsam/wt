@@ -1,0 +1,275 @@
+#!/bin/zsh
+# Usage: wt install [--claude] [--antigravity] [--dotfiles] [--t3code [path]]
+#                   [--apply-t3code] [--in-place] [--all] [--dry-run] [--source <wt-dir>]
+#
+# Single deploy/install script for wt.
+#   --claude        verify agent wrappers and update the Claude Code plugin
+#   --antigravity   build ~/.gemini/config/plugins/wt from this wt repo and validate it
+#   --dotfiles      pull the ~/.dotfiles wt submodule on main, commit the bump,
+#                   and prune legacy duplicates once target plugins are verified
+#   --t3code [path] check t3code quota exposure (and enable agentUsageLimitsVisible);
+#                   pass --apply-t3code to create/patch a wt/feat/agent-usage-limits worktree
+#                   (or pass --in-place to patch a clean non-wt checkout directly)
+#   --all           run --claude --antigravity --dotfiles --t3code
+#   --dry-run       print planned actions without changing files
+#
+# With no target flags, runs --claude and --antigravity.
+
+set -euo pipefail
+
+self=$0:A
+wt_root=${self:h:h}
+source_dir=$wt_root
+dotfiles_dir=${DOTFILES_DIR:-$HOME/.dotfiles}
+t3code_dir=${T3CODE_DIR:-$HOME/sync/personal_projects/coding/t3code/main}
+agy_plugin_dir=${AGY_WT_PLUGIN_DIR:-$HOME/.gemini/config/plugins/wt}
+claude_cache_root=${CLAUDE_PLUGIN_CACHE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/wt}
+t3_settings=${T3_SETTINGS_FILE:-$HOME/.t3/userdata/settings.json}
+
+do_claude=0
+do_antigravity=0
+do_dotfiles=0
+do_t3code=0
+apply_t3code=0
+allow_in_place=0
+dry_run=0
+
+while (( $# )); do
+  case $1 in
+    --claude) do_claude=1; shift ;;
+    --antigravity) do_antigravity=1; shift ;;
+    --dotfiles) do_dotfiles=1; shift ;;
+    --t3code)
+      do_t3code=1
+      shift
+      if (( $# )) && [[ $1 != -* ]]; then
+        t3code_dir=$1
+        shift
+      fi
+      ;;
+    --apply-t3code) do_t3code=1; apply_t3code=1; shift ;;
+    --in-place) allow_in_place=1; shift ;;
+    --all) do_claude=1; do_antigravity=1; do_dotfiles=1; do_t3code=1; shift ;;
+    --source) source_dir=${2:A}; shift 2 ;;
+    --dry-run) dry_run=1; shift ;;
+    -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' $self; exit 0 ;;
+    *) print -u2 -- "wt install: unknown argument '$1'"; exit 2 ;;
+  esac
+done
+
+t3code_dir=${t3code_dir:A}
+dotfiles_dir=${dotfiles_dir:A}
+
+if (( !do_claude && !do_antigravity && !do_dotfiles && !do_t3code )); then
+  do_claude=1
+  do_antigravity=1
+fi
+
+run() {
+  if (( dry_run )); then
+    print -- "[dry-run] $*"
+  else
+    "$@"
+  fi
+}
+
+version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$source_dir/.claude-plugin/plugin.json")
+description=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["description"])' "$source_dir/.claude-plugin/plugin.json")
+
+dotfiles_sub_ready=0
+
+# 1. Dotfiles submodule bump (legacy duplicate pruning runs after target plugins are verified)
+if (( do_dotfiles )); then
+  sub=$dotfiles_dir/claude/plugins/wt
+  if [[ -d $sub/.git || -f $sub/.git ]]; then
+    run git -C "$sub" checkout -q main
+    run git -C "$sub" pull -q --ff-only
+    if [[ -d $sub/skills/herd-review ]]; then
+      dotfiles_sub_ready=1
+    fi
+    if (( !dry_run )) && ! git -C "$dotfiles_dir" diff --quiet -- claude/plugins/wt; then
+      sub_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$sub/.claude-plugin/plugin.json")
+      git -C "$dotfiles_dir" commit -q -m "bump wt submodule to $sub_version" -- claude/plugins/wt
+      print -- "Committed wt submodule bump to $sub_version in $dotfiles_dir (not pushed)."
+    fi
+  else
+    print -u2 -- "wt install: skipping --dotfiles ($sub not found)"
+  fi
+fi
+
+# 2. Claude Code plugin
+if (( do_claude )); then
+  python3 "$source_dir/scripts/build-agents" --target claude --check
+  if command -v claude >/dev/null 2>&1; then
+    run claude plugin marketplace update wt
+    run claude plugin update wt@wt
+  else
+    print -u2 -- "wt install: claude CLI not on PATH; skipped Claude plugin update."
+  fi
+fi
+
+# 3. Antigravity CLI plugin (generated cleanly from SSOT skills/references/prompts)
+if (( do_antigravity )); then
+  if (( dry_run )); then
+    print -- "[dry-run] Build Antigravity plugin at $agy_plugin_dir from $source_dir (v$version)"
+  else
+    # Replace legacy symlink if setup.sh previously linked ~/.gemini/config/plugins/wt -> dotfiles
+    if [[ -L $agy_plugin_dir ]]; then
+      rm "$agy_plugin_dir"
+    fi
+    mkdir -p "$agy_plugin_dir"
+    python3 -c '
+import json, sys
+out, name, ver, desc = sys.argv[1:]
+with open(out, "w", encoding="utf-8") as f:
+    json.dump({"name": name, "version": ver, "description": desc}, f, indent=2)
+    f.write("\n")
+' "$agy_plugin_dir/plugin.json" "wt" "$version" "$description"
+
+    rm -rf "$agy_plugin_dir/skills" "$agy_plugin_dir/references" "$agy_plugin_dir/agents"
+    if [[ $source_dir == */worktrees/* ]]; then
+      # Copy from ephemeral worktrees so `wt rm` never leaves dangling plugin symlinks.
+      cp -R "$source_dir/skills" "$agy_plugin_dir/skills"
+      cp -R "$source_dir/references" "$agy_plugin_dir/references"
+    else
+      ln -s "$source_dir/skills" "$agy_plugin_dir/skills"
+      ln -s "$source_dir/references" "$agy_plugin_dir/references"
+    fi
+    python3 "$source_dir/scripts/build-agents" --target antigravity --out "$agy_plugin_dir/agents"
+
+    if command -v agy >/dev/null 2>&1; then
+      agy plugin validate "$agy_plugin_dir"
+    fi
+  fi
+fi
+
+# 4. Prune legacy duplicate files in dotfiles only after installed plugins are verified
+prune_dotfiles_rel() {
+  local rel=$1
+  local item="$dotfiles_dir/$rel"
+  if [[ ! -e $item && ! -L $item ]]; then
+    return 1
+  fi
+  if [[ -d $dotfiles_dir/.git || -f $dotfiles_dir/.git ]]; then
+    local dirty
+    dirty=$(git -C "$dotfiles_dir" status --porcelain -- "$rel")
+    if [[ -n $dirty ]]; then
+      print -u2 -- "wt install: skipping dirty dotfiles path $rel"
+      return 1
+    fi
+    if git -C "$dotfiles_dir" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; then
+      run git -C "$dotfiles_dir" rm -rf -q -- "$rel"
+      return 0
+    fi
+  fi
+  run rm -rf "$item"
+  return 0
+}
+
+if (( do_dotfiles && dotfiles_sub_ready )); then
+  pruned_any=0
+
+  local -a claude_cached=(
+    $claude_cache_root/wt/*/skills/herd-review/SKILL.md(N)
+    $claude_cache_root/*/skills/herd-review/SKILL.md(N)
+  )
+  if (( ${#claude_cached} > 0 )); then
+    pruned_claude_agents=0
+    for rel in \
+      "claude/skills/herd-review" \
+      "claude/agents/herd-reviewer-medium.md" \
+      "claude/agents/herd-reviewer-high.md" \
+      "claude/agents/herd-reviewer-xhigh.md"; do
+      if prune_dotfiles_rel "$rel"; then
+        pruned_any=1
+        [[ $rel == claude/agents/* ]] && pruned_claude_agents=1
+      fi
+    done
+    if (( pruned_claude_agents )); then
+      run mkdir -p "$dotfiles_dir/claude/agents"
+      [[ ! -e $dotfiles_dir/claude/agents/.gitkeep ]] && run touch "$dotfiles_dir/claude/agents/.gitkeep"
+    fi
+  else
+    print -u2 -- "wt install: keeping legacy Claude copies in $dotfiles_dir until wt@wt cache under $claude_cache_root has skills/herd-review."
+  fi
+
+  if [[ -e $agy_plugin_dir/skills/herd-review/SKILL.md ]]; then
+    pruned_gemini_agents=0
+    for rel in \
+      "gemini/plugins/wt" \
+      "gemini/skills/herd-review" \
+      "gemini/agents/herd-reviewer-medium.md" \
+      "gemini/agents/herd-reviewer-high.md" \
+      "gemini/agents/herd-reviewer-xhigh.md"; do
+      if prune_dotfiles_rel "$rel"; then
+        pruned_any=1
+        [[ $rel == gemini/agents/* ]] && pruned_gemini_agents=1
+      fi
+    done
+    if (( pruned_gemini_agents )); then
+      run mkdir -p "$dotfiles_dir/gemini/agents"
+      [[ ! -e $dotfiles_dir/gemini/agents/.gitkeep ]] && run touch "$dotfiles_dir/gemini/agents/.gitkeep"
+    fi
+  elif (( !dry_run )); then
+    print -u2 -- "wt install: keeping legacy Gemini copies in $dotfiles_dir until $agy_plugin_dir has skills/herd-review."
+  fi
+
+  if (( !dry_run && pruned_any )); then
+    print -- "Pruned legacy duplicate skill/agent files in $dotfiles_dir; review and commit with git -C $dotfiles_dir status."
+  fi
+fi
+
+# 5. T3 Code quota exposure patch & setting
+if (( do_t3code )); then
+  patcher=$source_dir/scripts/t3code-quota-patch
+  local -a patch_flags=()
+  (( dry_run )) && patch_flags+=(--dry-run)
+  if [[ ! -d $t3code_dir ]]; then
+    print -u2 -- "wt install: t3code repo not found at $t3code_dir; skipping --t3code."
+  else
+    set +e
+    python3 "$patcher" --check --repo "$t3code_dir"
+    rc=$?
+    set -e
+    if (( rc == 0 )); then
+      python3 "$patcher" --enable-setting --settings "$t3_settings" "${patch_flags[@]}"
+    elif (( rc == 10 )); then
+      if (( apply_t3code )); then
+        if [[ -e ${t3code_dir:h}/.wt && -d ${t3code_dir:h}/worktrees ]]; then
+          existing_wt=${t3code_dir:h}/worktrees/wt-feat-agent-usage-limits
+          if (( dry_run )); then
+            print -- "[dry-run] Prepare worktree feat/agent-usage-limits in $t3code_dir and apply quota patch"
+          else
+            if [[ -d $existing_wt ]]; then
+              wt_path=$existing_wt
+            else
+              wt_path=$(cd "$t3code_dir" && "$source_dir/bin/wt" new --base origin/main feat/agent-usage-limits | tail -n 1)
+            fi
+            python3 "$patcher" --apply --repo "$wt_path"
+            python3 "$patcher" --enable-setting --settings "$t3_settings"
+            print -- "Applied t3code quota patch in worktree: $wt_path"
+          fi
+        else
+          if (( !allow_in_place )); then
+            print -u2 -- "wt install: $t3code_dir is not in a wt worktree layout; pass --in-place to patch a clean checkout directly."
+            exit 2
+          fi
+          if [[ -d $t3code_dir/.git || -f $t3code_dir/.git ]]; then
+            if [[ -n $(git -C "$t3code_dir" status --porcelain) ]]; then
+              print -u2 -- "wt install: refusing --in-place patch on dirty checkout $t3code_dir."
+              exit 2
+            fi
+          fi
+          python3 "$patcher" --apply --repo "$t3code_dir" "${patch_flags[@]}"
+          python3 "$patcher" --enable-setting --settings "$t3_settings" "${patch_flags[@]}"
+        fi
+      else
+        print -- "Run with --apply-t3code to apply the quota patch to a t3code worktree."
+      fi
+    else
+      exit $rc
+    fi
+  fi
+fi
+
+print -- "wt $version install complete."

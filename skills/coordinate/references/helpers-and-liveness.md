@@ -1,0 +1,136 @@
+# Liveness check, helper sessions, and fix rounds (`/wt:coordinate`)
+
+## The liveness check
+
+A crashed PR thread may send nothing, so at the start of every turn, read each PR thread that
+owes you a report with `t3_thread_read` and `limit: 1`. Skip a row that is `asking` with a
+question open to the user, has a screenshot request `held` or `sent`, or whose question or
+screenshots message arrived this turn. A `delegate_task` child that an older version started
+may be listed under a retired coordinator thread. Check it by its thread ID like any other.
+
+- Missing or archived, or the read errors: clear its report owed and mark the row `asking`.
+  Offer the user a resend, or a replacement thread as Fix rounds describes when its PR is open.
+- `pendingRequestCount` above 0: it used its user-question tool anyway. List its requests with
+  `t3_pending_request` `list` and its thread ID, then `read` each. Answer them all in one
+  `respond`, deciding each as Questions says. Key `answers` by each question's `id`, copied
+  exactly as `read` returns it. The `id` is often the full question text, not its `header`, and
+  a key that doesn't match reaches the thread as an empty answer. For a question the user still
+  has to answer, say the answer will follow as a message. Then remind the thread to message you.
+- `running`, `starting`, `queued`, or `preparing`: leave it.
+- `idle` or `completed`: read its last few messages. If the last is a report, handle it under
+  Reports. If it's a question, a screenshots message, or a blocked status, handle it as
+  Questions or Helper sessions says. Otherwise send `Send your report.` and note it in the
+  ledger. If it's still silent at the next check, clear its report owed, mark the row `asking`,
+  and bring it to the user.
+- `failed`, `interrupted`, or `cancelled` (a usage limit or a crash, for example): clear its
+  report owed, mark the row `asking`, tell the user the status, and offer to resend. If the
+  failure was a usage limit, log `event: "rate_limited"` to `wt metrics log pr_outcome`
+  (best-effort) and suggest the highest-headroom alternate provider if resending. Resending is
+  a spend decision.
+
+Then, for each row whose screenshot request is `sent`, read the generator's thread. If that
+request's run has finished, read the reply and relay it as Helper sessions says. This catches a
+`t3_thread_wait` that timed out.
+
+## The scheduled check
+
+While any row owes a report, keep one scheduled task bound to this thread: `schedule_task` with
+the title `Liveness check: <name>`, `schedule: {type: "interval", everyMs: 1200000}`,
+`bindToCurrentThread: true`, and the prompt "Coordinator liveness check: read the ledger and
+run the liveness check. If no row owes a report, delete this scheduled task." At 20 minutes, a
+dead thread goes unnoticed for at most 20 minutes, at a cost of three coordinator turns an
+hour. Create it with the first dispatch, and keep its ID and the time of the last check in the
+ledger header. After a compaction or restart, look in `list_scheduled_tasks` for that exact
+title before creating one, and delete any duplicate.
+
+A turn the scheduled check started that finds nothing to act on ends with no reply text, or at
+most one line, and no next steps. When the last check ran less than 20 minutes ago, because the
+wake queued behind another turn, do nothing.
+
+## Helper sessions
+
+Work that needs one owner of a shared resource, such as a runner worktree with its own dev
+servers, goes to a helper session: one per repo, titled `<Role>: <name>`. Today the only one is
+the screenshot generator, `Screenshot generator: <name>`, which runs `/wt:shots`. PR threads
+never contact a helper. You do it for them.
+
+- **Find or start it.** Search with `t3_thread_search` for its title, skipping archived
+  threads. With none, search once more, then start it with `t3_thread_launch`: that title, this
+  project, no `workspaceStrategy`, and its first request as the message. Leave out
+  `modelSelection` to use this coordinator's provider, unless this provider's headroom is below
+  30% (in which case pick a mid-tier model on the higher-headroom eligible provider per
+  `<skill-dir>/../../references/model-routing.md`, where `<skill-dir>` is the `coordinate` skill
+  directory).
+- **Send and wait.** Send a request with `t3_thread_send` and `mode: "queue"`. Wait for the
+  reply with `t3_thread_wait` on the run the send returned. When the wait times out and returns
+  `next`, follow it and end the turn. Read the reply with `t3_thread_read`.
+- **Free its resources.** When no PR is waiting on a helper, ask it to free them. For the
+  screenshot generator, that means stopping its dev servers; it starts them again on its next
+  request. Note it in the ledger.
+- **Keep the thread.** A helper's thread stays open until the user closes it or tells you to.
+
+A PR thread whose PR touches rendered code writes its screenshot request to
+`<container>/.coordinator/shots/<branch, with / as ->.md` and sends you a screenshots message
+naming it. The request is check-only when nothing should look different. Send the file's
+contents to the generator. Write the generator's reply next to the request, with `-reply`
+before `.md`, then send the PR thread `Screenshots reply:` with that path. Do the same when the
+reply is a question or a decline. The PR thread checks the reply against its diff and may send
+a corrected request.
+
+Never open screenshot images, the generator's PNGs or the PR's, since each one stays in context
+and is sent again on every call until the next compaction. The reply file is text, and checking
+it is the PR thread's job. When the user wants to see the screenshots, link the PR's
+Screenshots table.
+
+Each screenshot round ties up the runner and delays every other PR's requests, so keep to one
+round per batch of changes. When the user sends feedback for a PR whose screenshot request is
+open, fold it into that round:
+
+- If you already sent the request, cancel it with `t3_queue` `action: "cancel"`, passing the
+  generator's thread and the run the send returned. A cancel that fails means the capture has
+  started. Let it finish, and ignore its reply.
+- Send the PR thread `Feedback, no screenshot run:` followed by the feedback. The PR thread
+  applies and checks it, pushes once, rewrites the request at the same path, and sends a new
+  screenshots message. Send that request, and wait only on its run.
+
+Feedback that arrives while a PR thread is still working waits in the ledger for its
+screenshots message. While more feedback for a PR is clearly on the way, because the user says
+more is coming or sends it piece by piece, mark its request `held` and don't reply yet. Add it
+to "Waiting on the user", and say above the next steps that its screenshots wait until the user
+says the feedback is all in. That message, or one that asks for the screenshots, ends the hold.
+
+## Fix rounds and thread recovery
+
+Fix rounds go to the PR's own thread, which already knows the issue, the diff, and the review
+findings, and works in the PR's worktree. Keep fix rounds on that same thread and provider to
+preserve in-thread prompt caching. Send with `t3_thread_send` and `mode: "queue"`, so a running
+turn is never interrupted. The round ends with the thread's report message, like the first run.
+Mark the row `fixing` and owing a report, start the scheduled check if none exists, and if the
+PR was ready, run `gh pr ready <n> -R <owner>/<repo> --undo` in the same turn. While a row owes
+a report, note new wakes for it in the ledger and look at them again after the report. The
+message is self-contained:
+
+```
+Fix round <n> for <PR URL>.
+
+<the failing check's name and the relevant log lines, or the conflicting files>
+
+Fix only this, following the fix-round rules in /wt:pr's Coordinated runs. If it touches
+rendered code, finish and check all your changes, then send one screenshots message for the
+batch. Ask me before any branching decision or anything outside the PR's scope, and end with
+your report message.
+```
+
+After two rounds on one PR, ask the user before a third. If the PR thread was archived or
+deleted, start a new one with `t3_thread_launch` as Dispatch does, but with `workspaceStrategy:
+{type: "existing_worktree", worktreePath: <the ledger's worktree path>}`. If the worktree is
+gone too, recreate it first with `wt new <branch>` from `<main>`, which starts from the local
+`wt/<branch>` or the pushed branch. Give the launch a new `clientRequestId`. The brief starts
+with "Run the /wt:pr skill for one fix round only. Coordinated run for the <name> coordinator.",
+then gives its key, this thread's ID, the container path, the PR base, and the fix-round
+message. Record the new thread's ID and link in the row.
+
+When only the description is stale and the PR thread is gone, edit it yourself: read the
+current body with `gh pr view <n> -R <owner>/<repo> --json body -q .body`, change only the
+affected bullets, keep the `### Screenshots` section and the `Closes`/`Refs` line as they are,
+and write it back with `gh pr edit <n> -R <owner>/<repo> --body`.

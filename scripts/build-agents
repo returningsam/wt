@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+# Usage: scripts/build-agents [--target claude|antigravity] [--out <dir>] [--check]
+#
+# Generates provider-specific native agent wrappers from the two canonical prompt bodies
+# under references/prompts/ so instructions never drift across harnesses.
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PROMPTS_DIR = ROOT / "references" / "prompts"
+
+AGENTS = [
+    {
+        "name": "implementer-medium",
+        "prompt": "implementer.md",
+        "description": "Implements the change for a /wt:pr run in its worktree, for docs, copy, config, or a small change whose location is already known.",
+        "claude_model": "opus",
+        "claude_effort": "medium",
+        "claude_disallowed": "Agent",
+        "agy_model": "pro",
+        "agy_tools": [
+            "view_file",
+            "list_dir",
+            "find_by_name",
+            "grep_search",
+            "run_command",
+            "write_to_file",
+            "replace_file_content",
+            "multi_replace_file_content",
+        ],
+    },
+    {
+        "name": "implementer-high",
+        "prompt": "implementer.md",
+        "description": "Implements the change for a /wt:pr run in its worktree, for a bug whose cause needs tracing, or a feature, including one across several files or areas.",
+        "claude_model": "opus",
+        "claude_effort": "high",
+        "claude_disallowed": "Agent",
+        "agy_model": "pro",
+        "agy_tools": [
+            "view_file",
+            "list_dir",
+            "find_by_name",
+            "grep_search",
+            "run_command",
+            "write_to_file",
+            "replace_file_content",
+            "multi_replace_file_content",
+        ],
+    },
+    {
+        "name": "implementer-xhigh",
+        "prompt": "implementer.md",
+        "description": "Implements the change for a /wt:pr run in its worktree, for a cause still unknown after a first look, a change across subsystems, or any risk flag such as auth, migrations, concurrency, public API changes, or money.",
+        "claude_model": "opus",
+        "claude_effort": "xhigh",
+        "claude_disallowed": "Agent",
+        "agy_model": "pro",
+        "agy_tools": [
+            "view_file",
+            "list_dir",
+            "find_by_name",
+            "grep_search",
+            "run_command",
+            "write_to_file",
+            "replace_file_content",
+            "multi_replace_file_content",
+        ],
+    },
+    {
+        "name": "herd-reviewer-medium",
+        "prompt": "reviewer.md",
+        "description": "Read-only reviewer the herd-review skill spawns for the conventions lens, or a lone reviewer on docs, copy, or config with no logic.",
+        "claude_model": "sonnet",
+        "claude_effort": "medium",
+        "claude_disallowed": "Edit, Write, NotebookEdit, Agent",
+        "agy_model": "pro",
+        "agy_tools": [
+            "view_file",
+            "list_dir",
+            "find_by_name",
+            "grep_search",
+            "run_command",
+        ],
+    },
+    {
+        "name": "herd-reviewer-high",
+        "prompt": "reviewer.md",
+        "description": "Read-only reviewer the herd-review skill spawns for correctness, regression, and per-subsystem lenses.",
+        "claude_model": "sonnet",
+        "claude_effort": "high",
+        "claude_disallowed": "Edit, Write, NotebookEdit, Agent",
+        "agy_model": "pro",
+        "agy_tools": [
+            "view_file",
+            "list_dir",
+            "find_by_name",
+            "grep_search",
+            "run_command",
+        ],
+    },
+    {
+        "name": "herd-reviewer-xhigh",
+        "prompt": "reviewer.md",
+        "description": "Read-only reviewer the herd-review skill spawns for risk-flag lenses such as auth, migrations, concurrency, public API changes, or money.",
+        "claude_model": "opus",
+        "claude_effort": "xhigh",
+        "claude_disallowed": "Edit, Write, NotebookEdit, Agent",
+        "agy_model": "pro",
+        "agy_tools": [
+            "view_file",
+            "list_dir",
+            "find_by_name",
+            "grep_search",
+            "run_command",
+        ],
+    },
+]
+
+
+def render_claude(spec: dict, body: str) -> str:
+    return (
+        "---\n"
+        f"name: {spec['name']}\n"
+        f"description: {spec['description']}\n"
+        f"model: {spec['claude_model']}\n"
+        f"effort: {spec['claude_effort']}\n"
+        f"disallowedTools: {spec['claude_disallowed']}\n"
+        "---\n\n"
+        f"{body.strip()}\n"
+    )
+
+
+def render_antigravity(spec: dict, body: str) -> str:
+    tools_yaml = "\n".join(f"  - {tool}" for tool in spec["agy_tools"])
+    return (
+        "---\n"
+        f"name: {spec['name']}\n"
+        f"description: {spec['description']}\n"
+        f"model: {spec['agy_model']}\n"
+        "mainAgent: false\n"
+        "subagent: true\n"
+        "tools:\n"
+        f"{tools_yaml}\n"
+        "---\n\n"
+        f"{body.strip()}\n"
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build provider-specific agent wrappers from canonical prompts.")
+    parser.add_argument("--target", choices=("claude", "antigravity"), default="claude")
+    parser.add_argument("--out", type=Path, help="Output directory (defaults to <repo>/agents for claude)")
+    parser.add_argument("--check", action="store_true", help="Verify target files match generated output")
+    args = parser.parse_args(argv)
+
+    out_dir = args.out if args.out is not None else (ROOT / "agents" if args.target == "claude" else None)
+    if out_dir is None:
+        raise SystemExit("scripts/build-agents: --out is required for --target antigravity")
+
+    prompts = {name: (PROMPTS_DIR / name).read_text(encoding="utf-8") for name in ("implementer.md", "reviewer.md")}
+    render = render_claude if args.target == "claude" else render_antigravity
+
+    if args.check:
+        mismatches = []
+        for spec in AGENTS:
+            target_path = out_dir / f"{spec['name']}.md"
+            expected = render(spec, prompts[spec["prompt"]])
+            actual = target_path.read_text(encoding="utf-8") if target_path.exists() else None
+            if actual != expected:
+                mismatches.append(str(target_path))
+        if mismatches:
+            print("Agent wrapper drift detected:", file=sys.stderr)
+            for path in mismatches:
+                print(f"  {path}", file=sys.stderr)
+            print("Run scripts/build-agents --target claude to regenerate.", file=sys.stderr)
+            return 1
+        return 0
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for spec in AGENTS:
+        target_path = out_dir / f"{spec['name']}.md"
+        target_path.write_text(render(spec, prompts[spec["prompt"]]), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

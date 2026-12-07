@@ -80,6 +80,14 @@ export PATH="$HOME/.claude/plugins/marketplaces/wt/bin:$PATH"
   `/usr/bin/lockf -k /tmp/heavy-jobs.lock` when `HEAVY_JOBS_LOCKED` isn't set; taking it a
   second time under a holder deadlocks. Off macOS it uses `flock`, or runs the command without
   a lock when neither exists.
+- `wt metrics <log|report|path> [...]`: records append-only JSONL outcomes in
+  `~/.local/state/wt/metrics.jsonl` (`dispatch`, `review`, `pr_outcome`) and summarizes routing
+  headroom, PR quality by model, mixed-review precision and unique catch rates, and tuning
+  signals.
+- `wt install [--claude] [--antigravity] [--dotfiles] [--t3code [path]] [--apply-t3code] [--source <wt-dir>] [--all] [--dry-run]`:
+  single deploy script for updating Claude Code, building and validating `~/.gemini/config/plugins/wt`
+  from canonical skills and prompts, bumping the dotfiles submodule, and checking or applying
+  the minimal T3 Code quota-exposure patch.
 
 `~/.local/state/wt/repos` is the registry `wt gc --all` walks, with one container path per line.
 `wt new`, `wt gc`, and the `SessionStart` hook add the current repo, and `wt gc --all` drops
@@ -93,7 +101,12 @@ arguments lists the commands.
 Before 0.8.0 these were separate scripts named `wt-new` and `wt-rm`. In 0.8.0,
 `wt migrate` was `wt new --migrate`.
 
-## Claude integration
+## Agent integration
+
+`wt` is the single source of truth for skills, canonical agent prompts (`references/prompts/`),
+routing and quota rules (`references/model-routing.md`), and outcome metrics (`wt metrics`).
+`scripts/build-agents` generates provider-specific agent wrappers for Claude Code and
+Antigravity CLI from those canonical prompts, and `wt install` deploys them.
 
 `WorktreeCreate` and `WorktreeRemove` hooks route `claude --worktree` and worktree-isolated
 subagents through `wt new` and `wt rm`, so agent worktrees land in the same layout.
@@ -104,12 +117,17 @@ A `SessionStart` hook adds the session's repo to the registry, and runs the plug
 and prints nothing into the session.
 
 The `pr` skill (`/wt:pr`) implements an issue in a worktree (a bug fix, a feature, anything a
-PR can resolve), runs independent reviews over it, then opens an assigned PR from `wt/<branch>`
-to `origin/<branch>`. It hands the implementation to one of the plugin's `implementer-*`
-agents, all on Opus, picking `medium`, `high`, or `xhigh` effort from how hard the work looks.
+PR can resolve), runs independent reviews via `/wt:herd-review`, then opens an assigned PR from
+`wt/<branch>` to `origin/<branch>`. It hands implementation to an implementer on the session's
+own provider, picking `medium`, `high`, or `xhigh` effort from how hard the work looks.
 When the change touches rendered code, it sends the repo's screenshot generator a request that
 marks each screen as one that changes or one to check only, starting that generator's T3
 thread if none exists. For a change that shouldn't look different, the request is check-only.
+
+The `herd-review` skill (`/wt:herd-review`) sizes a review from 1 to 5 read-only lenses, mixes
+top-tier model families on 3+ and risk-flag reviews (inverting Lens 1 against the implementer's
+family), uses `pi-local` for small Lens 3 convention checks, triages findings against the code,
+and logs per-lens precision and unique catches via `wt metrics`.
 
 The `shots` skill (`/wt:shots`) runs in that generator session, one per repo. It captures the
 before and after states of a PR on its own `shots-runner` worktree and dev servers, so your
@@ -122,8 +140,9 @@ at table size. Requests are handled one at a time.
 The `coordinate` skill (`/wt:coordinate`) runs in a long-lived coordinator session, one per
 repo, inside T3 Code. Root the repo's T3 project at `<repo>/`, the container, so the ledger and
 every worktree sit inside it; a project rooted at `main/` works too. Sessions started in the
-container don't load `main/CLAUDE.md` or `main/.claude/` settings, so the skills read CLAUDE.md
-themselves. Keep one T3 project per repo. You bring the coordinator issues or a goal. It checks
+container don't load `main/CLAUDE.md`, `main/AGENTS.md`, `main/GEMINI.md`, or `main/.claude/`
+settings, so the skills read the repo's agent rules files themselves. Keep one T3 project per
+repo. You bring the coordinator issues or a goal. It checks
 them against open issues, proposes how to split them into PRs and how much effort each needs,
 and waits for your approval. Then it starts a T3 thread for each PR, listed in the sidebar, that
 runs `/wt:pr` in its own worktree. PR threads talk only to the coordinator, by message. While
@@ -142,7 +161,7 @@ stale, or after a plugin update so the coordinator runs the new `/wt:coordinate`
 ledger current, writes what lives only in the old thread's context to
 `<repo>/.coordinator/handoff.md`, releases the old thread's PRs and scheduled check, renames it
 `Coordinator (retired): <name>`, and starts the new thread. The old thread then only forwards
-messages that still reach it. After `wt-update`, a running session sees a new skill or a new
+messages that still reach it. After `wt install`, a running session sees a new skill or a new
 skill version only after a restart. For a plugin update, restart the old coordinator thread
 first, only so it runs the current handoff skill, then run the handoff. The new thread loads the
 new `/wt:coordinate` on its own.
