@@ -51,6 +51,14 @@ export PATH="$HOME/.claude/plugins/marketplaces/wt/bin:$PATH"
 - `wt rm [--force | --merged] <branch | path>` — remove the worktree and its `wt/` branch, and
   point `<branch>` back at `origin/<branch>`. Refuses when the worktree is dirty or its commits
   exist nowhere else. `--merged` drops only the second check, for a squash-merged branch.
+- `wt track [<branch>]`: puts `<branch>` in `main/` back the way `wt new` leaves it, for a
+  worktree `wt new` didn't make, such as a coordinated PR thread's. It creates `<branch>` if
+  it's missing, sets its upstream to `wt/<branch>`, and fast-forwards it to `wt/<branch>`. When a
+  worktree has `<branch>` checked out, it fast-forwards there only if that tree has no
+  uncommitted changes. It never moves `<branch>` off commits of its own, and exits 1 when
+  `<branch>` has diverged from `wt/<branch>`. `<branch>` defaults to the current `wt/` branch. It
+  runs from any worktree or the container, is safe to repeat, and prints one line saying what it
+  changed.
 - `wt gc [--dry-run] [--all] [--register]` — remove the repo's merged worktrees and prune its
   stale folders in `~/.cache/wt-shots/<wt.name>/`. `--all` does it for every repo in the
   registry, `--dry-run` prints what it would do, and `--register` only adds the current repo to

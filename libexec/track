@@ -1,0 +1,96 @@
+#!/bin/zsh
+# Usage: wt track [<branch>]
+#
+# Makes <branch> in main/ track wt/<branch> the way wt new leaves it, for worktrees wt new
+# didn't make. <branch> defaults to the current wt/ branch. Run it from any worktree of the repo,
+# or from the container. It creates <branch> if it's missing, points its upstream at wt/<branch>,
+# and fast-forwards it to wt/<branch>: directly when no worktree has it checked out, or with
+# `git merge --ff-only` in the worktree that has it checked out when that tree has no
+# uncommitted changes. It never moves <branch> off its own commits.
+# Prints one line saying what it changed. Exits 1 when <branch> has diverged from wt/<branch>
+# or can't be fixed, and 3 outside the main/ + worktrees/ layout.
+
+set -euo pipefail
+
+die() { print -u2 -- "wt track: $1"; exit ${2:-1}; }
+
+branch=
+while (( $# )); do
+  case $1 in
+    -*) die "unknown option $1" ;;
+    *) [[ -z $branch ]] || die "usage: wt track [<branch>]"; branch=${1#wt/}; shift ;;
+  esac
+done
+
+if ! common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  [[ -f .wt && -e main/.git ]] || die "not in a git repo"
+  common=$(git -C main rev-parse --path-format=absolute --git-common-dir) || die "not in a git repo"
+fi
+[[ ${common:t} == .git ]] || die "bare repos aren't supported"
+root=${common:h}
+[[ -f ${root:h}/.wt ]] || die "${root:h} has no .wt file, so it isn't in the main/ + worktrees/ layout" 3
+
+if [[ -z $branch ]]; then
+  current=$(git symbolic-ref -q --short HEAD) || die "usage: wt track [<branch>] (HEAD is detached)"
+  [[ $current == wt/* ]] || die "usage: wt track [<branch>] ($current isn't a wt/ branch)"
+  branch=${current#wt/}
+fi
+git check-ref-format --branch "wt/$branch" >/dev/null 2>&1 || die "invalid branch name: $branch"
+
+g() { git -C $root "$@" }
+wtb=wt/$branch
+g show-ref -q --verify refs/heads/$wtb || die "no local branch $wtb"
+
+if ! g show-ref -q --verify refs/heads/$branch; then
+  g branch -q --track $branch $wtb
+  print -r -- "wt track: created $branch tracking $wtb"
+  exit
+fi
+
+changes=() note= rc=0
+count() { g rev-list --count refs/heads/$1..refs/heads/$2 -- }
+commits() { (( $1 == 1 )) && print -r -- "1 commit" || print -r -- "$1 commits" }
+
+holder=$(g worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree /{p=substr($0,10)} $0==b{print p}')
+
+if g merge-base --is-ancestor refs/heads/$wtb refs/heads/$branch; then
+  ahead=$(count $wtb $branch)
+  (( ahead == 0 )) || note="$(commits $ahead) ahead of $wtb, left as is"
+else
+  behind=$(count $branch $wtb)
+  if ! g merge-base --is-ancestor refs/heads/$branch refs/heads/$wtb; then
+    note="diverged from $wtb ($(commits $(count $wtb $branch)) of its own, $behind behind), left as is"
+    rc=1
+  elif [[ -z $holder ]]; then
+    if g branch -q -f $branch $wtb 2>/dev/null; then
+      changes+="fast-forwarded $(commits $behind)"
+    else
+      note="$(commits $behind) behind $wtb, and git refused to move it (a rebase or bisect may be using it)"
+      rc=1
+    fi
+  elif [[ -n $(git -C $holder status --porcelain --untracked-files=no) ]]; then
+    note="$(commits $behind) behind $wtb, left as is because $holder has it checked out with uncommitted changes"
+  elif git -C $holder merge -q --ff-only refs/heads/$wtb >/dev/null 2>&1; then
+    changes+="fast-forwarded $(commits $behind) in $holder"
+  else
+    note="$(commits $behind) behind $wtb, and git merge --ff-only failed in $holder"
+    rc=1
+  fi
+fi
+
+remote=$(g config --get branch.$branch.remote || true)
+merge=$(g config --get branch.$branch.merge || true)
+if [[ $remote != . || $merge != refs/heads/$wtb ]]; then
+  if [[ -z $remote ]]; then was=none
+  elif [[ $remote == . ]]; then was=${merge#refs/heads/}
+  else was=$remote/${merge#refs/heads/}
+  fi
+  g branch -q --set-upstream-to=$wtb $branch
+  changes=("set upstream to $wtb (was $was)" $changes)
+fi
+
+line="wt track: $branch:"
+if (( $#changes )); then line+=" ${(j:, :)changes}"; else line+=" already tracks $wtb"; fi
+[[ -z $note ]] || line+="; $note"
+if (( rc )); then print -u2 -r -- $line; else print -r -- $line; fi
+exit $rc
