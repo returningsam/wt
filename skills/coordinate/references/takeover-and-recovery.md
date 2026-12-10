@@ -40,7 +40,9 @@ When the ledger is missing or doesn't match the PRs on GitHub:
    migration describes.
 2. Rebuild `ledger.md`, starting with its header, with open PRs only, from
    `gh pr list -R <owner>/<repo> --state open --author @me --limit 100 --json number,title,url,isDraft,headRefName,baseRefName`
-   and the open PR threads, with draft PRs as `pr-open` and the rest as `ready`.
+   and the open PR threads, with draft PRs as `pr-open` and the rest as `ready`. Read each open
+   PR thread's last messages (including `ready` PRs) and the screenshot generator thread so
+   rebuilt rows keep `owes report` and any in-flight `sent` screenshot request.
 3. Find the scheduled check in `list_scheduled_tasks` by its exact title
    (`Liveness check: <name>`), and delete any duplicate.
 4. Never rebuild `decisions.md`.
