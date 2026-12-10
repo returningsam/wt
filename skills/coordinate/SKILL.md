@@ -30,8 +30,8 @@ branching, or approach. You never edit code yourself.
   it does (commits on its own `wt/` branch, its pushes, one PR, its board moves), including
   routing across enabled subscription providers per `model-routing.md` and mixed-model reviews;
 - keeping one scheduled liveness check bound to this thread while PR threads run;
-- sending a PR thread up to two fix rounds for failing checks the PR caused and for conflicts
-  that need no branching decision;
+- sending a PR thread up to two fix rounds for failing checks or failing screenshot rows the PR
+  caused, and for conflicts that need no branching decision;
 - answering PR threads' questions that the plan, a standing approval, or an earlier decision
   already settles;
 - stopping your own PR threads with `t3_thread_interrupt` once the user agrees to cancel one,
@@ -126,15 +126,14 @@ gh pr list -R <owner>/<repo> --state open --author @me --limit 100 \
   --json number,isDraft,headRefName,baseRefName
 ```
 
-Match rows by PR number. A `running` row has no PR number yet, and T3 names its branch, so
-match it during the liveness check: its `t3_thread_read` returns the thread's `branch` and
-`worktreePath`, which T3 keeps in step with the worktree, plus its linked `pullRequests`. Copy
-the branch and worktree path into the row. If `pullRequests` lists an open PR, or the list above
-has a PR whose `headRefName` is that branch, the PR opened, so handle it as PR opened in
-Reports. For a row omitted by the list, run `gh pr view <n> -R <owner>/<repo>
---json state,isDraft,headRefName,baseRefName` to catch merges and closes. When a PR's draft
-state doesn't match its row, run the ready check and set both from it. Write the ledger before
-ending any turn that changed something, rewriting rows in place.
+Match rows by PR number. Match a `running` row during the liveness check via `t3_thread_read`
+(`branch`, `worktreePath`, and `pullRequests`), copying `branch` and `worktreePath` into the
+row. If `pullRequests` or the list above has an open PR on that branch, handle it as PR opened
+in Reports. For a row omitted by the list, run `gh pr view <n> -R <owner>/<repo>
+--json state,isDraft,headRefName,baseRefName` to catch merges and closes. When a `pr-open`,
+`fixing`, or `ready` row disagrees with its PR's draft state, run the ready check and set both
+from it. Write the ledger before ending any turn that changed something, rewriting rows in
+place.
 
 Header lines: `Repo: <owner>/<repo>`, `Container: <path>`, `Coordinator thread: <ID>`, and
 `Liveness check: <scheduled task ID>, last run <time>` while one exists. Sections:
@@ -198,8 +197,8 @@ quota-aware provider/pool selection per `model-routing.md`.
 
 End every reply with **Your next steps** and a numbered list of actions (review, merge in
 order, answer, check). Only `ready` PRs get review/merge items, even with pending shots. Note
-pending shots beside it as status, never as waiting on shots ("once its shots pass", "after the
-screenshots land"). Put drafts and blocked PRs above the list. Verify live PR state first so
+pending shots beside them as status, never as waiting on shots ("once its shots pass", "after
+the screenshots land"). Put drafts and blocked PRs above the list. Verify live PR state first so
 merged PRs are handled, not listed. With nothing to do, end with "No next steps for now." (Idle
 scheduled checks omit this; see `helpers-and-liveness.md`.)
 
@@ -317,9 +316,8 @@ needs no reply. Handle a `PR open` in it as PR opened in Reports, and end the tu
 - **Report owed & liveness check:** A row owes a report from dispatch, a fix round, or a
   resend. Clear it on report arrival, liveness escalation, merge, drop, or cancel. Once no row
   owes a report, or the user stops coordinating, delete the scheduled check with
-  `delete_scheduled_task` and remove its `Liveness check:` header line from the ledger. Follow
-  `<skill-dir>/references/helpers-and-liveness.md` for the per-turn liveness check and scheduled
-  check.
+  `delete_scheduled_task` and remove its `Liveness check:` header line from the ledger. See
+  `<skill-dir>/references/helpers-and-liveness.md` for liveness and scheduled checks.
 
 ## 7. Reports
 
@@ -329,18 +327,19 @@ needs no reply. Handle a `PR open` in it as PR opened in Reports, and end the tu
   `link_pull_request`, watch with `watch_pull_request`, and dispatch unblocked stacked PRs.
 - **Report:** Accept only if sent after your last message to that thread; ignore a report for a
   row that no longer owes one. Clear report owed. If the report names a PR, run the tracking
-  fix, mark `pr-open` if the PR is newly open, and run the ready check. If stopped without
-  a PR, mark `asking` and bring the reason to the user (retry alone once only on transient
-  errors).
-- **Tracking fix:** Run `wt track <headRefName>` from the container or `<main>`, so the user's
-  `git pull` on `<headRefName>` in `main/` works even when the PR thread skipped its own
-  `wt track`. It's safe to repeat. Exit 0 needs nothing more. On a non-zero exit, log its
-  message on the row and tell the user once, in one line, since only they can settle local
-  commits on that branch.
+  fix and mark `pr-open` if newly open; if it reports a failing screenshot row in the PR's
+  code, start a fix round (or run `gh pr ready <n> -R <owner>/<repo> --undo` if ready and mark
+  `asking` when escalating) instead of running the ready check. Otherwise run the ready check.
+  If stopped without a PR, mark `asking` and bring the reason to the user (retry alone once
+  only on transient errors).
+- **Tracking fix:** Run `wt track <headRefName>` from the container or `<main>` so `git pull`
+  in `main/` works even if the PR thread skipped it. Safe to repeat; exit 0 needs nothing more.
+  On non-zero exit, log its message on the row and tell the user once, in one line, since only
+  they can settle local commits.
 - **Cancelling:** On user approval, run `t3_thread_interrupt` (`stop: true`), clear report
-  owed, mark `dropped`, settle the thread with `t3_thread_organize` (`action: "settle"`), log
-  `dropped` to `wt metrics log pr_outcome`, and ask whether to close any open PR, keeping the
-  row in the ledger until they answer.
+  owed, cancel any sent shots, mark `dropped`, settle the thread with `t3_thread_organize`
+  (`action: "settle"`), log `dropped` to `wt metrics log pr_outcome`, and ask whether to close
+  any open PR, keeping the row in the ledger until they answer.
 
 Tell the user each state change in one line and end with **Your next steps**.
 
@@ -353,18 +352,16 @@ only timer). On a wake:
   send a fix round per `<skill-dir>/references/helpers-and-liveness.md`. Unrelated failures or
   branching conflicts go to the user.
 - **Human review comment:** no action unless the user brings it here. **Bot comment:** ignore.
-- **Closed without merging:** mark `dropped`, unlink with `unlink_pull_request`, settle its PR
-  thread with `t3_thread_organize` (`action: "settle"`), log `dropped` to
-  `wt metrics log pr_outcome`, notify user (ask about dependent/stacked rows before archiving).
+- **Closed without merging:** mark `dropped`, cancel any sent shots, unlink it, settle its
+  thread (`t3_thread_organize`, `action: "settle"`), log `dropped` via `wt metrics log
+  pr_outcome`, notify user (ask about dependent/stacked rows before archiving).
 - **Watching stopped** after repeated comment wakes: call `watch_pull_request` again.
 
-**Merges (caught by turn-start refresh):** mark `merged`, call `unwatch_pull_request` and
-`unlink_pull_request` (or `unlink_pull_requests`), settle its PR thread with
-`t3_thread_organize` (`action: "settle"`), log `merged` to `wt metrics log pr_outcome`,
-retarget stacked PRs with `gh pr edit --base` (fix round if that conflicts), start unblocked
-PRs, clear it from the `depends on` column of rows that named it, move its row to `archive.md`,
-and run `cd <main> && wt gc` (logging removals in `decisions.md`, reporting any skipped dirty
-tree).
+**Merges (caught by turn-start refresh):** mark `merged`, cancel any sent shots, unwatch and
+unlink the PR, settle its thread (`t3_thread_organize`, `action: "settle"`), log `merged` via
+`wt metrics log pr_outcome`, retarget stacked PRs (`gh pr edit --base`, fix round on conflict),
+start unblocked PRs, clear it from `depends on`, move the row to `archive.md`, and run
+`cd <main> && wt gc` (log removals in `decisions.md`, report any skipped dirty tree).
 
 **Ready check:** Run after every report, shots message, and wake. Running shots never hold a
 PR in draft. When the final report is in (or finished work is pushed with a non-held shots
@@ -372,8 +369,8 @@ request), description matches head, checks pass (or drafts run none), and no con
 run `gh pr ready <n> -R <owner>/<repo>`, mark `ready`, and add review/merge to next steps
 (merges show on the next wake or when told). Failing checks after ready trigger a fix round; a
 failing shots row needing a fix round moves the PR back to draft with
-`gh pr ready <n> -R <owner>/<repo> --undo`, as any fix round does. Skip `gh pr ready` and
-`--undo` if the repo lacks drafts.
+`gh pr ready <n> -R <owner>/<repo> --undo` and marks `fixing`, as any fix round does. Skip
+`gh pr ready` and `--undo` if the repo lacks drafts.
 
 ## 9. Status, merge order, and stops
 

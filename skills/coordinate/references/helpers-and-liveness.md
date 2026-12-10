@@ -81,12 +81,18 @@ A thread on an older version may name a file in `<container>/.coordinator/shots/
 request is check-only when nothing should look different. If the PR is not recorded in the
 ledger yet, take its URL from the request and handle it as PR opened in Reports first. Send
 the file's contents to the generator and mark the screenshot request `sent`, then run the ready
-check before waiting on the generator so the PR can move to `ready` while screenshots run.
-Write the generator's reply to `<container>/.coordinator/shots/<branch>-reply.md` with each /
-in the branch as - (for `wt/fix/i12-sidebar-counts`, `wt-fix-i12-sidebar-counts-reply.md`),
-never into the PR's worktree, then send the PR thread `Screenshots reply:` with that path. Do
-the same when the reply is a question or a decline. The PR thread checks the reply against its
-diff and may send a corrected request.
+check and write the ledger before waiting on the generator so the PR can move to `ready` while
+screenshots run. Write the generator's reply to
+`<container>/.coordinator/shots/<branch>-reply.md` with each / in the branch as - (for
+`wt/fix/i12-sidebar-counts`, `wt-fix-i12-sidebar-counts-reply.md`), never into the PR's
+worktree, clear `sent` from the row, and send the PR thread `Screenshots reply:` with that
+path. Do the same when the reply is a question or a decline. The PR thread checks the reply
+against its diff and may send a corrected request.
+
+When a row with an open `sent` screenshot request reaches `merged` or `dropped`, cancel the
+queued generator run with `t3_queue` `action: "cancel"` (ignoring its reply if already
+running), clear the request from the row, and ask the generator to free resources if no other
+row is waiting on it.
 
 Never open screenshot images, the generator's PNGs or the PR's, since each one stays in context
 and is sent again on every call until the next compaction. The reply file is text, and checking
@@ -99,16 +105,21 @@ open, fold it into that round:
 
 - If you already sent the request, cancel it with `t3_queue` `action: "cancel"`, passing the
   generator's thread and the run the send returned. A cancel that fails means the capture has
-  started. Let it finish, and ignore its reply.
-- Send the PR thread `Feedback, no screenshot run:` followed by the feedback. The PR thread
-  applies and checks it, pushes once, rewrites the request at the same path, and sends a new
-  screenshots message. Send that request, and wait only on its run.
+  started. Let it finish, and ignore its reply. Clear the old `sent` request from the row.
+- Send the PR thread `Feedback, no screenshot run:` followed by the feedback. Mark the row
+  `fixing` and owing a report, and if the PR was `ready`, run
+  `gh pr ready <n> -R <owner>/<repo> --undo` in the same turn. The PR thread applies and checks
+  the feedback, pushes once, rewrites the request at the same path, and sends a new screenshots
+  message. Send that request, and wait only on its run.
 
 Feedback that arrives while a PR thread is still working waits in the ledger for its
 screenshots message. While more feedback for a PR is clearly on the way, because the user says
-more is coming or sends it piece by piece, mark its request `held` and don't reply yet. Add it
-to "Waiting on the user", and say above the next steps that its screenshots wait until the user
-says the feedback is all in. That message, or one that asks for the screenshots, ends the hold.
+more is coming or sends it piece by piece, cancel any queued generator run (ignoring its reply
+if already running), mark its request `held`, and don't reply yet. If the PR was `ready`, run
+`gh pr ready <n> -R <owner>/<repo> --undo` and mark it `pr-open` until the feedback settles.
+Add it to "Waiting on the user", and say above the next steps that its screenshots wait until
+the user says the feedback is all in. That message, or one that asks for the screenshots, ends
+the hold.
 
 ## Fix rounds and thread recovery
 
@@ -116,11 +127,18 @@ Fix rounds go to the PR's own thread, which already knows the issue, the diff, a
 findings, and works in the PR's worktree. Keep fix rounds on that same thread and provider to
 preserve in-thread prompt caching. Send with `t3_thread_send` and `mode: "queue"`, so a running
 turn is never interrupted. The round ends with the thread's report message, like the first run.
-Mark the row `fixing` and owing a report, and start the scheduled check if none exists. If the
-PR was ready, including when screenshots come back with a failing row that needs a fix round,
-run `gh pr ready <n> -R <owner>/<repo> --undo` in the same turn. While a row owes a report,
-note new wakes for it in the ledger and look at them again after the report. The message is
-self-contained:
+Cancel any queued `sent` screenshot request with `t3_queue` `action: "cancel"` (ignoring its
+reply if already running) and clear `sent` from the row. Mark the row `fixing` and owing a
+report, and start the scheduled check if none exists. If the PR was `ready`, including when
+screenshots come back with a failing row that needs a fix round, run
+`gh pr ready <n> -R <owner>/<repo> --undo` in the same turn. When a failing check or
+non-branching conflict wake arrives on a `ready` row whose screenshot request is `sent` (so
+the PR thread is idle waiting on screenshots), start the fix round right away using these
+steps. While the PR thread is actively working (initial implementation, a fix round, or
+mid-turn after `Screenshots reply:`), note new wakes in the ledger and look at them again
+after the report; if a `ready` PR gets a failing check or conflict while mid-turn, run
+`gh pr ready <n> -R <owner>/<repo> --undo` and mark `pr-open` right away so it does not stay
+listed as `ready`. The message is self-contained:
 
 ```
 Fix round <n> for <PR URL>.
