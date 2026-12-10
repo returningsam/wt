@@ -78,7 +78,7 @@ scripts at the new path:
 
 ```bash
 mv ~/.cache/wt-shots/<repo> <container>/.wt-shots
-find <container>/.wt-shots/runner -maxdepth 1 -type f \
+find <container>/.wt-shots/runner -type f \
   -exec perl -pi -e "s#$HOME/.cache/wt-shots/<repo>#<container>/.wt-shots#g" {} +
 ```
 
