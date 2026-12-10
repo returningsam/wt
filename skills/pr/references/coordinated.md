@@ -13,11 +13,14 @@ in a coordinated run. Send everything to the coordinator thread the brief names,
 and its kind, then the content:
 
 - `P3 question:` for anything you need decided. End your turn after it.
-- `P3 status:` when the PR opens (`PR open <URL>, branch <wt/branch>`).
 - `P3 screenshots: <request path>` to have the coordinator run a screenshot request. End your
   turn after it.
 - `P3 report:` with the report, at the end of the first run and of each fix round, or when the
   coordinator sends `Send your report.` Make it your final message of the turn too.
+
+Send nothing else. Each message wakes the coordinator for a full turn, so don't announce that
+the PR opened, a push landed, or a step finished. The coordinator finds your PR and its head on
+GitHub, and reads this thread when it needs more. Put that progress in your report instead.
 
 The coordinator's reply arrives as a new message in this thread, starting with `Answer:`,
 `Screenshots reply:`, `Feedback, no screenshot run:`, or `Fix round <n>`. A message that starts

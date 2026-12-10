@@ -18,7 +18,7 @@ may be listed under a retired coordinator thread. Check it by its thread ID like
   has to answer, say the answer will follow as a message. Then remind the thread to message you.
 - `running`, `starting`, `queued`, or `preparing`: leave it.
 - `idle` or `completed`: read its last few messages. If the last is a report, handle it under
-  Reports. If it's a question, a screenshots message, or a blocked status, handle it as
+  Reports. If it's a question or a screenshots message, handle it as
   Questions or Helper sessions says. Otherwise send `Send your report.` and note it in the
   ledger. If it's still silent at the next check, clear its report owed, mark the row `asking`,
   and bring it to the user.
