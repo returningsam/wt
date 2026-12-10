@@ -64,7 +64,7 @@ never contact a helper. You do it for them.
   the `shots` role from `<skill-dir>/../../references/model-routing.md` (where `<skill-dir>` is
   the `coordinate` skill directory): `hydrogen-l-tf` at `high` on `antigravityCli`, falling
   back to `claude-sonnet-5-5` at `high` when Claude weekly headroom is `>= 30%`. Carve-out: if
-  `~/.cache/wt-shots/<name>/runner/` does not exist yet (first-time runner setup), stay on a
+  `<container>/.wt-shots/runner/` does not exist yet (first-time runner setup), stay on a
   top-tier coding model by omitting `modelSelection` (or picking the highest-headroom top model
   when this coordinator's headroom is below 30%).
 - **Send and wait.** Send a request with `t3_thread_send` and `mode: "queue"`. Wait for the

@@ -255,7 +255,7 @@ in the repo's `.wt`.
   `workspaceStrategy`, the request as its message, and `modelSelection` for the `shots` role
   from `<skill-dir>/../../references/model-routing.md` (`hydrogen-l-tf` at `high` on
   `antigravityCli`, falling back to `claude-sonnet-5-5` at `high` when Claude weekly headroom
-  is `>= 30%`). Carve-out: if `~/.cache/wt-shots/<name>/runner/` does not exist yet (first-time
+  is `>= 30%`). Carve-out: if `<container>/.wt-shots/runner/` does not exist yet (first-time
   runner setup of `up.sh`, `shoot.sh`, and Playwright capture script), omit `modelSelection` so
   setup runs on a top-tier coding model. Keep its link and run for the screenshot follow-up.
 - **Outside T3**, check your peer agent list (`ListAgents` / `manage_subagents`) for a peer
