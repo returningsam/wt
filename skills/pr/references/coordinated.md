@@ -105,8 +105,9 @@ line, and the last line of your final message, is
 `Stopped: <reason>` when there's no PR.
 
 **Fix rounds.** A coordinator message that starts with `Fix round` is a fix round for your PR:
-a failing check or a conflict. Beyond the one push in the Authorization paragraph, each round
-authorizes its own commits, one push, and one description edit. Do only what the message lists.
+a failing check, a conflict, or a failing screenshot row. Beyond the one push in the
+Authorization paragraph, each round authorizes its own commits, one push, and one description
+edit. Do only what the message lists.
 Add new commits and never amend, rebase, or reset. For a conflict, run `git fetch origin` and
 merge `origin/<base>` into the branch. Run verification through `wt heavy`, then publish the
 commits the same way Open the PR does, and run `wt track <branch>` after the push. When what the PR does changed, update its description:

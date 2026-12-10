@@ -78,12 +78,15 @@ never contact a helper. You do it for them.
 A PR thread whose PR touches rendered code writes its screenshot request to
 `.shots-request/request.md` in its own worktree and sends you a screenshots message naming it.
 A thread on an older version may name a file in `<container>/.coordinator/shots/` instead. The
-request is check-only when nothing should look different. Send the file's contents to the
-generator. Write the generator's reply to `<container>/.coordinator/shots/<branch>-reply.md`
-with each / in the branch as - (for `wt/fix/i12-sidebar-counts`,
-`wt-fix-i12-sidebar-counts-reply.md`), never into the PR's worktree, then send the PR thread
-`Screenshots reply:` with that path. Do the same when the reply is a question or a decline. The PR thread checks the reply against its diff and may send
-a corrected request.
+request is check-only when nothing should look different. If the PR is not recorded in the
+ledger yet, take its URL from the request and handle it as PR opened in Reports first. Send
+the file's contents to the generator and mark the screenshot request `sent`, then run the ready
+check before waiting on the generator so the PR can move to `ready` while screenshots run.
+Write the generator's reply to `<container>/.coordinator/shots/<branch>-reply.md` with each /
+in the branch as - (for `wt/fix/i12-sidebar-counts`, `wt-fix-i12-sidebar-counts-reply.md`),
+never into the PR's worktree, then send the PR thread `Screenshots reply:` with that path. Do
+the same when the reply is a question or a decline. The PR thread checks the reply against its
+diff and may send a corrected request.
 
 Never open screenshot images, the generator's PNGs or the PR's, since each one stays in context
 and is sent again on every call until the next compaction. The reply file is text, and checking
@@ -113,15 +116,16 @@ Fix rounds go to the PR's own thread, which already knows the issue, the diff, a
 findings, and works in the PR's worktree. Keep fix rounds on that same thread and provider to
 preserve in-thread prompt caching. Send with `t3_thread_send` and `mode: "queue"`, so a running
 turn is never interrupted. The round ends with the thread's report message, like the first run.
-Mark the row `fixing` and owing a report, start the scheduled check if none exists, and if the
-PR was ready, run `gh pr ready <n> -R <owner>/<repo> --undo` in the same turn. While a row owes
-a report, note new wakes for it in the ledger and look at them again after the report. The
-message is self-contained:
+Mark the row `fixing` and owing a report, and start the scheduled check if none exists. If the
+PR was ready, including when screenshots come back with a failing row that needs a fix round,
+run `gh pr ready <n> -R <owner>/<repo> --undo` in the same turn. While a row owes a report,
+note new wakes for it in the ledger and look at them again after the report. The message is
+self-contained:
 
 ```
 Fix round <n> for <PR URL>.
 
-<the failing check's name and the relevant log lines, or the conflicting files>
+<the failing check's name and the relevant log lines, the failing screenshot row, or the conflicting files>
 
 Fix only this, following the fix-round rules in /wt:pr's Coordinated runs. If it touches
 rendered code, finish and check all your changes, then send one screenshots message for the

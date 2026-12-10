@@ -146,8 +146,9 @@ Header lines: `Repo: <owner>/<repo>`, `Container: <path>`, `Coordinator thread: 
   report, PR URL, fix rounds used, and any open screenshot request (file, generator run,
   `held` or `sent`). Status is one of `planned`, `approved`, `running`, `asking`, `pr-open`,
   `fixing`, `ready`, `merged`, `dropped`. On GitHub, `pr-open` and `fixing` are drafts and
-  `ready` is marked ready. When a row reaches `merged` or `dropped`, append it to
-  `<container>/.coordinator/archive.md` with the date and remove it from the ledger.
+  `ready` is marked ready (not implying shots passed; it may still have a `sent` shots
+  request). Move `merged` or `dropped` rows to `<container>/.coordinator/archive.md` with the
+  date.
 - **Helper sessions.** Each helper's thread link and whether its resources are running.
 - **Waiting on the user.** Each open question and the PR it blocks.
 
@@ -195,11 +196,12 @@ quota-aware provider/pool selection per `model-routing.md`.
 
 ### Ending each reply
 
-End every reply to the user with a bold **Your next steps** heading and a numbered list of
-actions (review, merge in order, answer, check). Only `ready` PRs get review/merge items; put
-drafts and blocked PRs as status above the list. Verify live PR state before listing it so
-already-merged PRs are handled instead of listed. With nothing to do, end with "No next steps
-for now." (Scheduled checks with nothing to act on omit this; see `helpers-and-liveness.md`.)
+End every reply with **Your next steps** and a numbered list of actions (review, merge in
+order, answer, check). Only `ready` PRs get review/merge items, even with pending shots. Note
+pending shots beside it as status, never as waiting on shots ("once its shots pass", "after the
+screenshots land"). Put drafts and blocked PRs above the list. Verify live PR state first so
+merged PRs are handled, not listed. With nothing to do, end with "No next steps for now." (Idle
+scheduled checks omit this; see `helpers-and-liveness.md`.)
 
 ## 4. Plan
 
@@ -327,7 +329,7 @@ needs no reply. Handle a `PR open` in it as PR opened in Reports, and end the tu
   `link_pull_request`, watch with `watch_pull_request`, and dispatch unblocked stacked PRs.
 - **Report:** Accept only if sent after your last message to that thread; ignore a report for a
   row that no longer owes one. Clear report owed. If the report names a PR, run the tracking
-  fix, and if the PR is newly open, mark `pr-open` and run the ready check. If stopped without
+  fix, mark `pr-open` if the PR is newly open, and run the ready check. If stopped without
   a PR, mark `asking` and bring the reason to the user (retry alone once only on transient
   errors).
 - **Tracking fix:** Run `wt track <headRefName>` from the container or `<main>`, so the user's
@@ -364,13 +366,14 @@ PRs, clear it from the `depends on` column of rows that named it, move its row t
 and run `cd <main> && wt gc` (logging removals in `decisions.md`, reporting any skipped dirty
 tree).
 
-**Ready check:** Run after every report and wake. When the final report is in, screenshots pass
-(a Screenshots table on the PR, a clean check-only reply, a normal request resolved with no rows,
-or none needed), description matches head, checks pass, and no conflicts exist, run
-`gh pr ready <n> -R <owner>/<repo>`, mark `ready`, and add review/merge to next steps (noting
-you detect merges on the next wake or when told). If the repo runs no checks on drafts, mark
-ready without waiting for checks (failing checks after ready trigger a fix round). If the repo
-doesn't support drafts, skip `gh pr ready` and `--undo` and keep the rest of the ready check.
+**Ready check:** Run after every report, shots message, and wake. Running shots never hold a
+PR in draft. When the final report is in (or finished work is pushed with a non-held shots
+request), description matches head, checks pass (or drafts run none), and no conflicts exist,
+run `gh pr ready <n> -R <owner>/<repo>`, mark `ready`, and add review/merge to next steps
+(merges show on the next wake or when told). Failing checks after ready trigger a fix round; a
+failing shots row needing a fix round moves the PR back to draft with
+`gh pr ready <n> -R <owner>/<repo> --undo`, as any fix round does. Skip `gh pr ready` and
+`--undo` if the repo lacks drafts.
 
 ## 9. Status, merge order, and stops
 
