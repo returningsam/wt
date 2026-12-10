@@ -67,10 +67,11 @@ dependencies if they're missing or the lockfile differs from what T3 installed.
 **Changes to screenshots.** The coordinator runs the screenshot generator for you. Don't send
 the request to the generator, and skip the generator's link in the report and the wait in the
 screenshot follow-up. Instead, once the PR is open, write the request to
-`<container>/.coordinator/shots/<branch, with / as ->.md` (for `wt/fix/i12-sidebar-counts`,
-`wt-fix-i12-sidebar-counts.md`) and send a screenshots message naming that path. The
-`Screenshots reply:` message gives the path of the generator's reply, or says why there is
-none. Check the reply as the screenshot follow-up describes. If the reply is a question from the
+`.shots-request/request.md` in this worktree, with a `.shots-request/.gitignore` that holds
+`*` so git never sees the folder, and send a screenshots message naming the request's absolute
+path. Keep it in this worktree: a write outside it stops the thread for the user's approval in
+some providers. The `Screenshots reply:` message gives the path of the generator's reply, or
+says why there is none. Check the reply as the screenshot follow-up describes. If the reply is a question from the
 generator, or the request was wrong, write a corrected request and send it again. If the code
 is wrong, say so in your report. A `Feedback, no screenshot run:` message carries the user's
 feedback instead, and authorizes its own commits, one push, and one description edit, as a fix

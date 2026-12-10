@@ -76,10 +76,12 @@ never contact a helper. You do it for them.
 - **Keep the thread.** A helper's thread stays open until the user closes it or tells you to.
 
 A PR thread whose PR touches rendered code writes its screenshot request to
-`<container>/.coordinator/shots/<branch, with / as ->.md` and sends you a screenshots message
-naming it. The request is check-only when nothing should look different. Send the file's
-contents to the generator. Write the generator's reply next to the request, with `-reply`
-before `.md`, then send the PR thread `Screenshots reply:` with that path. Do the same when the
+`.shots-request/request.md` in its own worktree and sends you a screenshots message naming it.
+A thread on an older version may name a file in `<container>/.coordinator/shots/` instead. The
+request is check-only when nothing should look different. Send the file's contents to the
+generator. Write the generator's reply to `<container>/.coordinator/shots/<branch, with / as
+->-reply.md` (for `wt/fix/i12-sidebar-counts`, `wt-fix-i12-sidebar-counts-reply.md`), never
+into the PR's worktree, then send the PR thread `Screenshots reply:` with that path. Do the same when the
 reply is a question or a decline. The PR thread checks the reply against its diff and may send
 a corrected request.
 
