@@ -77,21 +77,23 @@ description the way fix rounds do, then rewrite the request at the same path and
 **Changes to opening the PR.** Before pushing, check `git branch --show-current`. If it's still
 T3's temporary `wt/<8 hex>` name, or doesn't start with `wt/`, rename it to
 `wt/<type>/i<issue>-<slug>` (`wt/<type>/<slug>` with no issue), adding `-2` if that name is
-taken. Then make sure `<branch>` in `main/` exists, tracks `wt/<branch>`, and sits on its
-history. T3 may have created it before the reset.
+taken, with `git branch -m wt/<branch>`.
+
+Then run this before you open the PR, and again after every later push, including fix rounds:
 
 ```bash
-git branch -m wt/<branch>    # only when renaming
-git show-ref -q --verify refs/heads/<branch> || git branch --track <branch> wt/<branch>
-git merge-base --is-ancestor <branch> wt/<branch> || git branch -f <branch> wt/<branch>
-git branch --set-upstream-to=wt/<branch> <branch>
+wt track <branch>
 ```
 
-`git branch -f` refuses when the user has `<branch>` checked out in `main/`. Leave it then, and
-say so in your report. Open the PR against the brief's PR base with `gh pr create --draft`. If
-GitHub rejects `--draft` because the repo doesn't support drafts, open it without and say so in
-your report. Don't watch it, and never mark it ready, in the first run or a fix round. The
-coordinator does both.
+This step is required. T3 makes the worktree without `wt new`, so `<branch>` in `main/` is
+missing, has no upstream, or sits on the old starting commit, and the user's `git pull` there
+fails until `wt track` fixes it. It prints one line saying what it changed. If it exits
+non-zero, don't fix the branch by hand. Put its message in your report and carry on.
+
+Open the PR against the brief's PR base with `gh pr create --draft`. If GitHub rejects
+`--draft` because the repo doesn't support drafts, open it without and say so in your report.
+Don't watch it, and never mark it ready, in the first run or a fix round. The coordinator does
+both.
 
 **Changes to the report.** Send the report after the screenshot exchange is done. Its last
 line, and the last line of your final message, is
@@ -103,7 +105,7 @@ a failing check or a conflict. Beyond the one push in the Authorization paragrap
 authorizes its own commits, one push, and one description edit. Do only what the message lists.
 Add new commits and never amend, rebase, or reset. For a conflict, run `git fetch origin` and
 merge `origin/<base>` into the branch. Run verification through `wt heavy`, then publish the
-commits the same way Open the PR does. When what the PR does changed, update its description:
+commits the same way Open the PR does, and run `wt track <branch>` after the push. When what the PR does changed, update its description:
 read the current body with `gh pr view --json body -q .body`, change only the affected
 bullets, keep the `### Screenshots` section and the `Closes`/`Refs` line as they are, and write
 it back with `gh pr edit --body`. If the fix touches rendered code, send one new screenshot

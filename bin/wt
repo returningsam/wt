@@ -4,6 +4,7 @@
 #   new [--base <ref>] <branch>      create a worktree on wt/<branch>
 #   rm [--force | --merged] <branch | path>
 #                                    remove a worktree and its wt/ branch
+#   track [<branch>]                 make <branch> in main/ track wt/<branch> and catch up to it
 #   gc [--dry-run] [--all] [--register]
 #                                    remove merged worktrees and stale screenshot cache folders
 #   migrate                          move a repo into the main/ + worktrees/ layout

@@ -302,12 +302,19 @@ Talk with PR threads using `t3_thread_send` (`mode: "queue"`). Prefixes from PR 
 ## 7. Reports
 
 - **Status (`PR open`):** Verify with `gh pr view <url> --json state,isDraft,headRefName,baseRefName`.
-  Record `headRefName`, URL, and worktree path (`t3_thread_read`). Mark `pr-open`, link with
-  `link_pull_request`, watch with `watch_pull_request`, and dispatch unblocked stacked PRs.
+  Record `headRefName`, URL, and worktree path (`t3_thread_read`). Run the tracking fix below,
+  mark `pr-open`, link with `link_pull_request`, watch with `watch_pull_request`, and dispatch
+  unblocked stacked PRs.
 - **Report:** Accept only if sent after your last message to that thread; ignore a report for a
-  row that no longer owes one. Clear report owed. If a PR opened, mark `pr-open` and run the
-  ready check. If stopped without a PR, mark `asking` and bring the reason to the user (retry
-  alone once only on transient errors).
+  row that no longer owes one. Clear report owed. If the report names a PR, run the tracking
+  fix, and if the PR is newly open, mark `pr-open` and run the ready check. If stopped without
+  a PR, mark `asking` and bring the reason to the user (retry alone once only on transient
+  errors).
+- **Tracking fix:** Run `wt track <headRefName>` from the container or `<main>`, so the user's
+  `git pull` on `<headRefName>` in `main/` works even when the PR thread skipped its own
+  `wt track`. It's safe to repeat. Exit 0 needs nothing more. On a non-zero exit, log its
+  message on the row and tell the user once, in one line, since only they can settle local
+  commits on that branch.
 - **Cancelling:** On user approval, run `t3_thread_interrupt` (`stop: true`), clear report
   owed, mark `dropped`, settle the thread with `t3_thread_organize` (`action: "settle"`), log
   `dropped` to `wt metrics log pr_outcome`, and ask whether to close any open PR, keeping the

@@ -32,6 +32,10 @@ Then, for each row whose screenshot request is `sent`, read the generator's thre
 request's run has finished, read the reply and relay it as Helper sessions says. This catches a
 `t3_thread_wait` that timed out.
 
+Last, for each row that owes a report and has a PR open, run `wt track <headRefName>` as the
+tracking fix in Reports says. A PR thread may have pushed without running it, or skipped it
+after switching provider. Say nothing when it exits 0.
+
 ## The scheduled check
 
 While any row owes a report, keep one scheduled task bound to this thread: `schedule_task` with
