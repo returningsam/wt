@@ -126,7 +126,12 @@ gh pr list -R <owner>/<repo> --state open --author @me --limit 100 \
   --json number,isDraft,headRefName,baseRefName
 ```
 
-Match rows by PR number. For a row omitted by the list, run `gh pr view <n> -R <owner>/<repo>
+Match rows by PR number. A `running` row has no PR number yet, and T3 names its branch, so
+match it during the liveness check: its `t3_thread_read` returns the thread's `branch` and
+`worktreePath`, which T3 keeps in step with the worktree, plus its linked `pullRequests`. Copy
+the branch and worktree path into the row. If `pullRequests` lists an open PR, or the list above
+has a PR whose `headRefName` is that branch, the PR opened, so handle it as PR opened in
+Reports. For a row omitted by the list, run `gh pr view <n> -R <owner>/<repo>
 --json state,isDraft,headRefName,baseRefName` to catch merges and closes. When a PR's draft
 state doesn't match its row, run the ready check and set both from it. Write the ledger before
 ending any turn that changed something, rewriting rows in place.
@@ -279,16 +284,31 @@ This task authorizes /wt:pr's implementer and reviewer subagents.
 ## 6. PR threads' messages and helper sessions
 
 Talk with PR threads using `t3_thread_send` (`mode: "queue"`). Prefixes from PR threads:
-`P3 question:`, `P3 status:`, `P3 screenshots: <path>`, `P3 report:`. Prefixes to PR threads:
+`P3 question:`, `P3 screenshots: <path>`, `P3 report:`. Prefixes to PR threads:
 `Answer:`, `Screenshots reply: <path>`, `Feedback, no screenshot run:`, `Fix round <n> for <URL>.`,
 `Send your report.`, `Coordinator moved: <ID>`.
+
+PR threads send no progress messages, since each one costs you a full turn. You learn that a PR
+opened or moved from the turn-start refresh. When you need more than GitHub shows, read the
+thread yourself with `t3_thread_read` (`limit: 3`) rather than asking it, and don't wait for a
+message. Check in this way when:
+
+- the user asks how a running PR is going, or sends feedback for it;
+- a decision depends on how far a running thread has got: a row that depends on it, a stack
+  merge or retarget that touches its branch, or a merge-order call;
+- a running thread has been quiet for longer than its size suggests. The liveness check covers
+  threads that stopped. This covers one that is still running but may be stuck.
+
+Report what you read as the thread's own words with its time, since it may be mid-step. A
+progress message from a PR thread on an older version (`P3 status:`, "pushed", "round 2 done")
+needs no reply. Handle a `PR open` in it as PR opened in Reports, and end the turn in one line.
 
 - **Questions:** Answer immediately if settled by the plan, a standing approval, or
   `decisions.md` (and log in `decisions.md`). Otherwise mark `asking`, add to Waiting on the
   user, and ask. Once the user answers, pass the answer on to the PR thread via `Answer:`, log it
   in `decisions.md`, and remove it from Waiting on the user. When the user grants a standing
   approval, record it and its scope under Standing approvals in the ledger and stop asking within
-  that scope. A blocked status is a question.
+  that scope. A thread that's blocked sends a question.
 - **Screenshots / helper sessions:** Read `<skill-dir>/references/helpers-and-liveness.md` for
   finding/starting `Screenshot generator: <name>`, sending requests, feedback holds, and
   freeing servers. Never open PNGs in the coordinator thread.
@@ -301,10 +321,10 @@ Talk with PR threads using `t3_thread_send` (`mode: "queue"`). Prefixes from PR 
 
 ## 7. Reports
 
-- **Status (`PR open`):** Verify with `gh pr view <url> --json state,isDraft,headRefName,baseRefName`.
-  Record `headRefName`, URL, and worktree path (`t3_thread_read`). Run the tracking fix below,
-  mark `pr-open`, link with `link_pull_request`, watch with `watch_pull_request`, and dispatch
-  unblocked stacked PRs.
+- **PR opened** (found by the turn-start refresh, or named in a report): verify with
+  `gh pr view <url> --json state,isDraft,headRefName,baseRefName`. Record `headRefName`, URL,
+  and worktree path (`t3_thread_read`). Run the tracking fix below, mark `pr-open`, link with
+  `link_pull_request`, watch with `watch_pull_request`, and dispatch unblocked stacked PRs.
 - **Report:** Accept only if sent after your last message to that thread; ignore a report for a
   row that no longer owes one. Clear report owed. If the report names a PR, run the tracking
   fix, and if the PR is newly open, mark `pr-open` and run the ready check. If stopped without
@@ -355,8 +375,9 @@ doesn't support drafts, skip `gh pr ready` and `--undo` and keep the rest of the
 ## 9. Status, merge order, and stops
 
 For status requests, answer from the ledger and turn-start refresh as a table (offer
-`/pr-tracker` if installed; read `archive.md` only when asked). For merge order, put
-dependencies first, then run `git -C <main> fetch origin` and `git -C <main> merge-tree
+`/pr-tracker` if installed; read `archive.md` only when asked). For each `running` row, read
+its thread's last message first, as PR threads' messages describes, and give its latest step.
+For merge order, put dependencies first, then run `git -C <main> fetch origin` and `git -C <main> merge-tree
 --write-tree origin/<a> origin/<b>` across open sibling pairs to surface conflicts.
 
 `wt gc` cleans merged worktrees automatically. For dropped PRs, batch `wt rm` asks into one
