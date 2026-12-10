@@ -52,7 +52,7 @@ export PATH="$HOME/.claude/plugins/marketplaces/wt/bin:$PATH"
   point `<branch>` back at `origin/<branch>`. Refuses when the worktree is dirty or its commits
   exist nowhere else. `--merged` drops only the second check, for a squash-merged branch.
 - `wt gc [--dry-run] [--all] [--register]` — remove the repo's merged worktrees and prune its
-  stale folders in `~/.cache/wt-shots/<wt.name>/`. `--all` does it for every repo in the
+  stale folders in `<container>/.wt-shots/`. `--all` does it for every repo in the
   registry, `--dry-run` prints what it would do, and `--register` only adds the current repo to
   the registry. The header of `libexec/gc` lists the rules it checks before removing anything.
 - `wt migrate` — move a repo into the `main/` + `worktrees/` layout. Repairs existing

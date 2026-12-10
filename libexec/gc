@@ -10,12 +10,14 @@
 # wt/<branch> (or its reflog is gone), and either wt/<branch> is an ancestor of the default
 # branch or a merged PR for <branch> from the same repo contains it. After such a squash merge,
 # <branch> in main/ goes too when nothing has it checked out and the PR contains it.
-# A folder in ~/.cache/wt-shots/<wt.name>/ goes when it's over 3 days old, its <sha> prefix is a
+# A folder in <container>/.wt-shots/ goes when it's over 3 days old, its <sha> prefix is a
 # commit in this repo, and that commit is neither the head nor the merge base of an open PR.
-# runner/ always stays. Anything that needs gh is skipped when gh fails.
+# A folder in its tmp/ goes when it's over 3 days old. runner/ always stays. Anything that
+# needs gh is skipped when gh fails.
 #
 # The registry is ~/.local/state/wt/repos, one container path per line. wt new and wt gc add
-# the current repo to it. WT_STATE_DIR and WT_SHOTS_DIR override the two locations.
+# the current repo to it. WT_STATE_DIR overrides the registry's folder. WT_SHOTS_DIR, when set,
+# holds each repo's screenshot cache as <WT_SHOTS_DIR>/<wt.name>/ instead.
 # Exits 1 when a removal failed.
 
 set -uo pipefail
@@ -39,7 +41,7 @@ done
 
 state=${WT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}
 registry=$state/repos
-shots=${WT_SHOTS_DIR:-$HOME/.cache/wt-shots}
+shots=${WT_SHOTS_DIR:-}
 libexec=${self:h}
 lsof=${commands[lsof]:-/usr/sbin/lsof}
 grace=$(( 3 * 86400 ))
@@ -208,8 +210,24 @@ gc_repo() {
     /^prunable/ { f = f "prunable " }
     END { if (p != "") print p "\t" b "\t" f }')
 
-  local cache=$shots/$name
+  local cache=${shots:+$shots/$name}
+  cache=${cache:-$container/.wt-shots}
   [[ -d $cache ]] || return
+  local folder
+  local -A st
+  for folder in $cache/tmp/*(N/); do
+    zstat -H st $folder 2>/dev/null || continue
+    (( EPOCHSECONDS - st[mtime] > grace )) || continue
+    if [[ -n $dry ]]; then
+      say "would prune shots tmp ${folder:t}"
+    elif rm -rf -- $folder; then
+      say "pruned shots tmp ${folder:t}"
+    else
+      say "failed to prune shots tmp ${folder:t}"
+      failed=1
+    fi
+  done
+
   ghq pr list --state open --limit $pr_limit \
     --json number,headRefOid,baseRefName --jq '.[] | "\(.number) \(.headRefOid) \(.baseRefName)"' || return
   local -a prs=(${(f)gh_out})
@@ -219,8 +237,7 @@ gc_repo() {
   fi
 
   local -a keep odd
-  local base mb sha folder
-  local -A st
+  local base mb sha
   for line in $prs; do
     n=${line%% *} line=${line#* } oid=${line%% *} base=${line#* }
     if ! have_commit $n $oid || ! mb=$(g merge-base origin/$base $oid 2>/dev/null); then
@@ -231,7 +248,7 @@ gc_repo() {
   done
 
   for folder in $cache/*(N/); do
-    [[ ${folder:t} == runner ]] && continue
+    [[ ${folder:t} == (runner|tmp) ]] && continue
     if [[ ! ${folder:t} =~ '^([0-9a-f]{7,40})(-.+)?$' ]]; then
       odd+=(${folder:t})
       continue

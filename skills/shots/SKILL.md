@@ -65,9 +65,26 @@ another title, rename it with `t3_thread_update`.
 install dependencies with the package manager the lockfile implies. The runner stays detached
 at whatever commit a request needs, so never edit or commit there.
 
-**The runner scripts.** They live in `~/.cache/wt-shots/<repo>/runner/`, outside every
-checkout, beside their logs and pid files. Reuse them when they exist. Otherwise write them
-for this repo, with absolute paths so they run from any folder:
+**The shots folder.** Everything this skill writes goes in `<container>/.wt-shots/`: the
+runner scripts, cached before sets, and every fresh folder (after runs, evidence runs, diff
+output), each made with
+`mkdir -p <container>/.wt-shots/tmp && mktemp -d <container>/.wt-shots/tmp/run.XXXXXX`.
+`<container>` is this thread's own folder. A provider whose Auto mode reviews file writes, such
+as Antigravity, asks the user before every write outside it.
+
+Older versions kept the folder in `~/.cache/wt-shots/<repo>/`, where `<repo>` is `wt.name`. If
+`<container>/.wt-shots/` doesn't exist and that one does, move it, then point the runner
+scripts at the new path:
+
+```bash
+mv ~/.cache/wt-shots/<repo> <container>/.wt-shots
+find <container>/.wt-shots/runner -maxdepth 1 -type f \
+  -exec perl -pi -e "s#$HOME/.cache/wt-shots/<repo>#<container>/.wt-shots#g" {} +
+```
+
+**The runner scripts.** They live in `<container>/.wt-shots/runner/`, outside every checkout,
+beside their logs and pid files. Reuse them when they exist. Otherwise write them for this
+repo, with absolute paths so they run from any folder:
 
 - `up.sh` starts the app's servers from the runner worktree, on ports `main/` doesn't use. If
   the repo routes local hostnames through a proxy (Caddy, say), it adds a route for
@@ -120,8 +137,8 @@ above, never the bottom of a stack or `main` for a stacked PR, so one PR's table
 a stack's combined change. If a request asks for one table covering a whole stack, reply asking
 rather than capturing it. Test evidence (a whole-app sweep, a functional run such as an export
 or import, timing or every-frame strips, variant runs that show no difference) goes in the
-reply, not the table. Write each evidence run to a fresh `mktemp -d`, never into
-`~/.cache/wt-shots`.
+reply, not the table. Write each evidence run to a fresh folder in `.wt-shots/tmp/`, never
+into the cache's SHA folders.
 
 ## 4. Capture
 
@@ -166,22 +183,23 @@ Things that went wrong before:
 ## 5. Cache the before shots by SHA
 
 Name each shot for its screen and state alone (`center-12.1.png`, `settings-dark.png`). Keep
-the before set in `~/.cache/wt-shots/<repo>/<sha7>/`, where `<repo>` is `wt.name` and `<sha7>`
-is `git -C <main> rev-parse --short=7` of the merge base. PRs cut from the same base share it,
+the before set in `<container>/.wt-shots/<sha7>/`, where `<sha7>` is
+`git -C <main> rev-parse --short=7` of the merge base. PRs cut from the same base share it,
 so reuse what's there and shoot only the screens it's missing. Whenever you add a screen to a
 SHA's folder, take it a second time into `<sha7>-noise/` as its noise baseline. A run with
 non-default inputs gets its own folders (`<sha7>-<input>/` and `<sha7>-<input>-noise/`).
-Each after run goes in a fresh `mktemp -d`.
+Each after run goes in a fresh folder in `.wt-shots/tmp/`.
 
-The cache holds only `runner/`, before sets, and noise baselines, in folders named by those
-patterns. `wt gc` prunes the folders no open PR needs, and leaves folders with other names
-alone.
+Besides `runner/` and `tmp/`, the cache holds only before sets and noise baselines, in folders
+named by those patterns. `wt gc` prunes the SHA folders no open PR needs and the folders in
+`tmp/` older than 3 days, and leaves folders with other names alone.
 
 ## 6. Diff and review
 
 `wt shots-diff` pairs each after shot with the before shot of the same name, checks their
 sizes, counts differing pixels between them and against the noise baseline, and writes the
-table's images and a draft of its rows into `<out-dir>`. Make that another fresh `mktemp -d`:
+table's images and a draft of its rows into `<out-dir>`. Make that another fresh folder in
+`.wt-shots/tmp/`. `<cache>` below is `<container>/.wt-shots`:
 
 ```bash
 wt shots-diff --noise <cache>/<sha7>-noise <cache>/<sha7> --check <screen> <after-dir> <out-dir>
