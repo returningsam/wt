@@ -71,9 +71,9 @@ screenshot follow-up. Instead, once the PR is open, write the request to
 `*` so git never sees the folder, and send a screenshots message naming the request's absolute
 path. Keep it in this worktree: a write outside it stops the thread for the user's approval in
 some providers. The `Screenshots reply:` message gives the path of the generator's reply, or
-says why there is none. Check the reply as the screenshot follow-up describes. If the reply is a question from the
-generator, or the request was wrong, write a corrected request and send it again. If the code
-is wrong, say so in your report. A `Feedback, no screenshot run:` message carries the user's
+says why there is none. Check the reply as the screenshot follow-up describes. If the reply is
+a question from the generator, or the request was wrong, write a corrected request and send it
+again. If the code is wrong, say so in your report. A `Feedback, no screenshot run:` message carries the user's
 feedback instead, and authorizes its own commits, one push, and one description edit, as a fix
 round does. Apply all of it, run verification through `wt heavy`, publish and update the
 description the way fix rounds do, then rewrite the request at the same path and send it again.
