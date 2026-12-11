@@ -4,7 +4,8 @@
 #
 # Single deploy/install script for wt.
 #   --claude        verify agent wrappers and update the Claude Code plugin
-#   --antigravity   build ~/.gemini/config/plugins/wt from this wt repo and validate it
+#   --antigravity   copy this wt repo's skills, references, and agents into
+#                   ~/.gemini/config/plugins/wt and validate it; rerun after editing them
 #   --dotfiles      pull the ~/.dotfiles wt submodule on main, commit the bump,
 #                   and prune legacy duplicates once target plugins are verified
 #   --t3code [path] check t3code quota exposure (and enable agentUsageLimitsVisible);
@@ -58,6 +59,7 @@ while (( $# )); do
 done
 
 t3code_dir=${t3code_dir:A}
+agy_plugin_dir=${agy_plugin_dir:a}
 dotfiles_dir=${dotfiles_dir:A}
 
 if (( !do_claude && !do_antigravity && !do_dotfiles && !do_t3code )); then
@@ -108,38 +110,53 @@ if (( do_claude )); then
   fi
 fi
 
-# 3. Antigravity CLI plugin (generated cleanly from SSOT skills/references/prompts)
-if (( do_antigravity )); then
-  if (( dry_run )); then
-    print -- "[dry-run] Build Antigravity plugin at $agy_plugin_dir from $source_dir (v$version)"
-  else
-    # Replace legacy symlink if setup.sh previously linked ~/.gemini/config/plugins/wt -> dotfiles
-    if [[ -L $agy_plugin_dir ]]; then
-      rm "$agy_plugin_dir"
+# agy refuses to read through symlinks that leave the plugin folder, so the plugin holds real files.
+# Builds in a staging folder beside the live plugin and swaps it in only once it's complete.
+# The body is a subshell so its traps stay local.
+build_antigravity_plugin() (
+  mkdir -p "${agy_plugin_dir:h}"
+  staging=$(mktemp -d "${agy_plugin_dir:h}/.wt-install.XXXXXX")
+  staged=$staging/wt
+  previous=$staging/previous
+
+  cleanup() {
+    if [[ -L $previous || -e $previous ]] && [[ ! -L $agy_plugin_dir && ! -e $agy_plugin_dir ]]; then
+      mv "$previous" "$agy_plugin_dir" || return
     fi
-    mkdir -p "$agy_plugin_dir"
-    python3 -c '
+    # Unlink symlinks first so the recursive delete can't reach the wt checkout they point to.
+    find "$staging" -type l -delete && rm -rf "$staging"
+  }
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+
+  mkdir "$staged"
+  python3 -c '
 import json, sys
 out, name, ver, desc = sys.argv[1:]
 with open(out, "w", encoding="utf-8") as f:
     json.dump({"name": name, "version": ver, "description": desc}, f, indent=2)
     f.write("\n")
-' "$agy_plugin_dir/plugin.json" "wt" "$version" "$description"
+' "$staged/plugin.json" "wt" "$version" "$description"
+  cp -RL "$source_dir/skills" "$staged/skills"
+  cp -RL "$source_dir/references" "$staged/references"
+  python3 "$source_dir/scripts/build-agents" --target antigravity --out "$staged/agents"
+  if command -v agy >/dev/null 2>&1; then
+    agy plugin validate "$staged"
+  fi
 
-    rm -rf "$agy_plugin_dir/skills" "$agy_plugin_dir/references" "$agy_plugin_dir/agents"
-    if [[ $source_dir == */worktrees/* ]]; then
-      # Copy from ephemeral worktrees so `wt rm` never leaves dangling plugin symlinks.
-      cp -R "$source_dir/skills" "$agy_plugin_dir/skills"
-      cp -R "$source_dir/references" "$agy_plugin_dir/references"
-    else
-      ln -s "$source_dir/skills" "$agy_plugin_dir/skills"
-      ln -s "$source_dir/references" "$agy_plugin_dir/references"
-    fi
-    python3 "$source_dir/scripts/build-agents" --target antigravity --out "$agy_plugin_dir/agents"
+  if [[ -L $agy_plugin_dir || -e $agy_plugin_dir ]]; then
+    mv "$agy_plugin_dir" "$previous"
+  fi
+  mv "$staged" "$agy_plugin_dir"
+)
 
-    if command -v agy >/dev/null 2>&1; then
-      agy plugin validate "$agy_plugin_dir"
-    fi
+# 3. Antigravity CLI plugin (generated cleanly from SSOT skills/references/prompts)
+if (( do_antigravity )); then
+  if (( dry_run )); then
+    print -- "[dry-run] Build Antigravity plugin at $agy_plugin_dir from $source_dir (v$version)"
+  else
+    build_antigravity_plugin
   fi
 fi
 
