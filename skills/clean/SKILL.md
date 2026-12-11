@@ -62,8 +62,8 @@ remove. For every other worktree, collect:
 
 ## 2. Classify
 
-**Merged (remove without asking):** every worktree `wt gc --dry-run` would remove. The header
-of gc's script (`libexec/gc` in the plugin) lists its rules.
+**Merged (remove without asking):** every worktree `wt gc --dry-run` would remove.
+`wt gc --help` lists its rules.
 
 **Safe to remove:** clean, no unique commits, but no merge found (pushed without a merged
 PR, or never used).

@@ -116,6 +116,11 @@ routing and quota rules (`references/model-routing.md`), and outcome metrics (`w
 `scripts/build-agents` generates provider-specific agent wrappers for Claude Code and
 Antigravity CLI from those canonical prompts, and `wt install` deploys them.
 
+`wt install --antigravity` copies the skills and references into `~/.gemini/config/plugins/wt` as
+regular files, because Antigravity refuses to read through symlinks that leave the plugin folder.
+Edits in a checkout don't reach Antigravity until you run it again. Each run builds and validates
+the whole plugin before replacing the old one, so a failed run leaves the old one in place.
+
 `WorktreeCreate` and `WorktreeRemove` hooks route `claude --worktree` and worktree-isolated
 subagents through `wt new` and `wt rm`, so agent worktrees land in the same layout.
 

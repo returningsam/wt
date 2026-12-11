@@ -72,6 +72,82 @@ class InstallAndAgentsTest(unittest.TestCase):
             # Ensure no 24KB truncation warning from agy plugin validate
             self.assertNotIn("only the first 24000 are loaded", res.stdout + res.stderr)
 
+    def test_antigravity_install_replaces_links_with_copies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            source = tmp_path / "wt" / "main"
+            for rel in (".claude-plugin", "skills", "references", "scripts"):
+                shutil.copytree(ROOT / rel, source / rel)
+            shared = tmp_path / "shared.md"
+            shared.write_text("shared\n", encoding="utf-8")
+            (source / "skills" / "pr" / "linked.md").symlink_to(shared)
+
+            plugins = tmp_path / "plugins"
+            plugin_dir = plugins / "wt"
+            plugin_dir.mkdir(parents=True)
+            for name in ("skills", "references"):
+                (plugin_dir / name).symlink_to(source / name)
+
+            def snapshot(root: Path) -> dict[str, str]:
+                return {
+                    str(p.relative_to(root)): p.read_text(encoding="utf-8")
+                    for p in root.rglob("*")
+                    if p.is_file() and "__pycache__" not in p.parts
+                }
+
+            def install() -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [str(WT_BIN), "install", "--antigravity", "--source", str(source)],
+                    env={**os.environ, "AGY_WT_PLUGIN_DIR": str(plugin_dir)},
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+
+            def assert_installed() -> None:
+                self.assertEqual([p for p in plugin_dir.rglob("*") if p.is_symlink()], [])
+                for name in ("skills", "references"):
+                    self.assertFalse((plugin_dir / name).is_symlink())
+                    self.assertEqual(snapshot(plugin_dir / name), snapshot(source / name))
+                self.assertEqual([p.name for p in plugins.iterdir()], ["wt"])
+
+            before = snapshot(source)
+            res = install()
+            self.assertEqual(res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
+            self.assertEqual(snapshot(source), before)
+            self.assertEqual((plugin_dir / "skills" / "pr" / "linked.md").read_text(encoding="utf-8"), "shared\n")
+            assert_installed()
+
+            # A rerun picks up edits and drops files deleted from the source.
+            (source / "skills" / "pr" / "SKILL.md").write_text(
+                "---\nname: pr\ndescription: edited\n---\n\nedited\n", encoding="utf-8"
+            )
+            shutil.rmtree(source / "skills" / "clean")
+            (source / "skills" / "pr" / "linked.md").unlink()
+            res = install()
+            self.assertEqual(res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
+            self.assertFalse((plugin_dir / "skills" / "clean").exists())
+            assert_installed()
+
+            # A copy that fails leaves the installed plugin as it was.
+            installed = snapshot(plugin_dir)
+            (source / "skills" / "pr" / "dangling.md").symlink_to(tmp_path / "missing.md")
+            res = install()
+            self.assertNotEqual(res.returncode, 0)
+            self.assertEqual(snapshot(plugin_dir), installed)
+            self.assertEqual([p.name for p in plugins.iterdir()], ["wt"])
+
+            # The plugin folder itself can be a link left by an older setup.
+            (source / "skills" / "pr" / "dangling.md").unlink()
+            shutil.rmtree(plugin_dir)
+            plugin_dir.symlink_to(source)
+            before = snapshot(source)
+            res = install()
+            self.assertEqual(res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
+            self.assertFalse(plugin_dir.is_symlink())
+            self.assertEqual(snapshot(source), before)
+            assert_installed()
+
     def test_enable_setting_preserves_explicit_false_and_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             settings = Path(tmp) / "settings.json"
