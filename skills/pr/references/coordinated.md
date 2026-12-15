@@ -28,7 +28,7 @@ The coordinator's reply arrives as a new message in this thread, starting with `
 `Done:`, `Screenshots reply:`, `Feedback, no screenshot run:`, or `Fix round <n>`. A message that
 starts with `Coordinator moved: <thread ID>` means a new coordinator took over. Send every later
 message to that thread ID, and carry on with what you were doing. If you were waiting for an
-answer, keep waiting, and resend nothing you already sent. If a send fails, put the message in
+`Answer:` or `Done:` reply, keep waiting, and resend nothing you already sent. If a send fails, put the message in
 your final message of the turn instead, where the coordinator's liveness check reads it. If an
 answer to a user-question tool says the real answer will follow as a message, end your turn and
 wait for it.
@@ -37,15 +37,17 @@ A brief that says "for one fix round only" skips sections 1 to 8 of `/wt:pr`. Co
 branch with `git status -sb`, run the Fix rounds steps below on the fix-round message in the
 brief, and end with a report message.
 
-**Declined actions.** This applies only when the thread runs on Antigravity CLI, where T3 can
-decline a command outside the user's allow list. Early on, read `permissions.allow` in
-`~/.gemini/antigravity-cli/settings.json` and prefer commands it allows. When T3 declines an
+**Declined actions.** This applies when the thread runs on Antigravity CLI, where T3 can
+decline a command outside the user's allow list and tell you to continue without it. Early on,
+read `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` and prefer commands it
+allows. If the file is missing or the read is declined, go on without it. When T3 declines an
 action, don't retry it or work around it: no rephrased command, wrapper script, or other tool
 that does the same thing. Send a need message with the exact command, the absolute directory to
 run it in, and why you need it, then keep working on whatever doesn't depend on it. When
 nothing else can move, end your turn. The reply arrives as a new message that starts with
-`Done:` and carries the command's relevant output, or `Answer:` and says why the coordinator
-didn't run it or what to do instead.
+`Done:` and the command's exit status and output, or `Answer:` and why the coordinator didn't
+run it or what to do instead. Don't send your report while a need is unanswered. When your
+implementer or a reviewer reports a declined command, send the need for it the same way.
 
 **Ask instead of deciding.** Unless the brief settles it, send a question and wait for the
 answer before:

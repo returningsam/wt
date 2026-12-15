@@ -64,6 +64,7 @@ note short and put in it only what the ledger doesn't hold:
   its exact wording and options;
 - feedback held for a PR;
 - screenshot requests in flight, with the generator's run IDs;
+- `P3 need:` commands not yet answered, and any still running, with the command and directory;
 - PR threads an older version started with `delegate_task`, with their thread IDs, since their
   questions and finish notices come to this thread;
 - what the refresh and the liveness check found that still needs acting on;
