@@ -39,11 +39,15 @@ skipping an entry marked `asked here`:
 - Missing or archived, or `failed`, `interrupted`, or `cancelled`: relaunch it.
 
 To relaunch, stop the old thread with `t3_thread_interrupt` (`stop: true`) if it still exists
-and settle it. Start a new one with the same questions and the relaunch `clientRequestId`,
-record its link and ID in Waiting on the user, mark the entry `relaunched`, and log it in
-`decisions.md`. If a `relaunched` entry's thread fails too, settle it, ask the question as plain
-text in your reply (never with your user-question tool), mark the entry `asked here`, and list
-it in the next steps as "Answer P3's question above".
+and settle it. Route the new one with the `question` role in `model-routing.md`. If the old
+thread's last message or error shows a usage limit, leave out the provider that failed. If no
+provider is eligible, start none. Ask the question as plain text in your reply (never with your
+user-question tool), mark the entry `asked here`, and list it in the next steps as "Answer P3's
+question above". Otherwise start a new one with the same questions and the relaunch
+`clientRequestId`, record its link, ID, provider, and model in Waiting on the user, mark the
+entry `relaunched`, and log it in `decisions.md`. If a `relaunched` entry's thread fails too,
+settle it, ask the question as plain text in your reply (never with your user-question tool),
+mark the entry `asked here`, and list it in the next steps as "Answer P3's question above".
 
 Then, for each row whose screenshot request is `sent`, read the generator's thread. If that
 request's run has finished, read the reply and relay it as Helper sessions says. This catches a

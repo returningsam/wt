@@ -18,12 +18,19 @@ each with `t3_thread_launch`. Batch one PR's open decisions (or the plan's) into
 thread, up to four questions. A new question for a PR whose question thread is still open gets
 its own question thread.
 
+Read `orchestrator_capabilities` before launching, and pick the provider and model with the
+`question` role in `model-routing.md`. If every eligible pool is at or below the 15% floor,
+launch no thread. Ask the questions as plain text in your reply (never with your user-question
+tool), add each to Waiting on the user marked `asked here` with no thread, mark the row of any
+PR thread that sent one `asking`, and list it in the next steps as "Answer P3's question above".
+
 Each question thread has a key: the PR's key (or `plan`) and a short slug of its topic, such as
 `P3-base-branch` or `plan-v1`.
 
 ```
 t3_thread_launch(title: "Question: <name> P3 <short topic>", message: <brief>,
-                 modelSelection: <the question role from model-routing.md>,
+                 modelSelection: {model: <chosen model>, instanceId: <chosen providerInstanceId>,
+                                  options: <{"effort": "medium"} if supported>},
                  delegatedFrom: {environmentId: <environment ID>, threadId: <this thread's ID>,
                                  title: <this thread's title>},
                  clientRequestId: "<repo>-Q-<key>-<date>")
@@ -33,10 +40,10 @@ t3_thread_launch(title: "Question: <name> P3 <short topic>", message: <brief>,
 - Omit `workspaceStrategy`, so it starts in the project root, and omit `projectId` and modes.
 - Reuse the `clientRequestId` on retry. A relaunch adds `-2`.
 
-Add each question to Waiting on the user with its key, the PR it blocks (or the plan), and the
-thread's link and ID. If a PR thread sent the question, mark its row `asking`. Leave other rows'
-status as it is. Start the scheduled check if none exists (see `helpers-and-liveness.md`), then
-end the turn.
+Add each question to Waiting on the user with its key, the PR it blocks (or the plan), the
+thread's link and ID, and the thread's provider and model. If a PR thread sent the question,
+mark its row `asking`. Leave other rows' status as it is. Start the scheduled check if none
+exists (see `helpers-and-liveness.md`), then end the turn.
 
 Brief template (the question thread runs no skill, so the brief holds everything):
 
