@@ -15,7 +15,8 @@ may be listed under a retired coordinator thread. Check it by its thread ID like
   `respond`, deciding each as Questions says. Key `answers` by each question's `id`, copied
   exactly as `read` returns it. The `id` is often the full question text, not its `header`, and
   a key that doesn't match reaches the thread as an empty answer. For a question the user still
-  has to answer, say the answer will follow as a message. Then remind the thread to message you.
+  has to answer, say the answer will follow as a message, and ask it in a question thread.
+  Then remind the thread to message you.
 - `running`, `starting`, `queued`, or `preparing`: leave it.
 - `idle` or `completed`: read its last few messages. If the last is a report, handle it under
   Reports. If it's a question or a screenshots message, handle it as
@@ -27,6 +28,18 @@ may be listed under a retired coordinator thread. Check it by its thread ID like
   failure was a usage limit, log `event: "rate_limited"` to `wt metrics log pr_outcome`
   (best-effort) and suggest the highest-headroom alternate provider if resending. Resending is
   a spend decision.
+
+Then read each question thread in Waiting on the user with `t3_thread_read` and `limit: 1`:
+
+- `running`, `starting`, `queued`, or `preparing`: leave it. A pending request means the user
+  hasn't answered yet.
+- `idle` or `completed`: read its last few messages. If they hold an answer that never arrived,
+  handle it as `question-threads.md` says. Otherwise relaunch it.
+- Missing or archived, or `failed`, `interrupted`, or `cancelled`: relaunch it.
+
+Relaunch a question thread once on your own, with a new `clientRequestId`, record its link and
+ID in Waiting on the user, and log it in `decisions.md`. If the relaunched thread fails too,
+bring the question to the user in this thread.
 
 Then, for each row whose screenshot request is `sent`, read the generator's thread. If that
 request's run has finished, read the reply and relay it as Helper sessions says. This catches a

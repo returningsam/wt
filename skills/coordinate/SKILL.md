@@ -23,6 +23,7 @@ branching, or approach. You never edit code yourself.
   sessions (screenshot generator), and fix-round recovery.
 - `<skill-dir>/references/takeover-and-recovery.md`: taking over from a retired coordinator, legacy
   ledger migration, and rebuilding a missing or mismatched ledger.
+- `<skill-dir>/references/question-threads.md`: asking the user.
 
 **Authorization:** for plans the user has approved, this skill authorizes:
 
@@ -36,6 +37,7 @@ branching, or approach. You never edit code yourself.
   already settles;
 - stopping your own PR threads with `t3_thread_interrupt` once the user agrees to cancel one,
   and settling them with `t3_thread_organize` once their PR merges or their row is dropped;
+- starting, stopping, and settling question threads;
 - finding or starting the repo's helper sessions, sending them requests, cancelling your own
   requests that are still queued there, and asking them to free resources;
 - watching the PRs, retargeting a stacked PR onto the branch its parent merged into, and editing
@@ -149,7 +151,8 @@ Header lines: `Repo: <owner>/<repo>`, `Container: <path>`, `Coordinator thread: 
   request). Move `merged` or `dropped` rows to `<container>/.coordinator/archive.md` with the
   date.
 - **Helper sessions.** Each helper's thread link and whether its resources are running.
-- **Waiting on the user.** Each open question and the PR it blocks.
+- **Waiting on the user.** Each open question, the PR it blocks, and its question thread's link
+  and ID.
 
 Decisions go in `<container>/.coordinator/decisions.md` (one dated line each: question, answer,
 actor). Append only; never read it whole, search with `grep -i`. Search `archive.md` with
@@ -158,10 +161,9 @@ mismatched, follow `<skill-dir>/references/takeover-and-recovery.md`.
 
 ## 3. What needs the user
 
-Ask every decision with your user-question tool (`AskUserQuestion` / `ask_question`), so T3
-shows it as a request for input. Give the PR, question, options with your recommendation, and
-what the answer unblocks. Handle everything else pending first, then batch open decisions into
-one call (up to four questions).
+Ask every decision through a question thread (`question-threads.md`). Give the PR, question,
+options with your recommendation, and what the answer unblocks. Handle everything else pending
+first, then batch one PR's open decisions (or the plan's) into one thread, up to four.
 
 **Ask first:**
 
@@ -200,7 +202,8 @@ order, answer, check). Only `ready` PRs get review/merge items, even with pendin
 pending shots beside them as status, never as waiting on shots ("once its shots pass", "after
 the screenshots land"). Put drafts and blocked PRs above the list. Verify live PR state first so
 merged PRs are handled, not listed. With nothing to do, end with "No next steps for now." (Idle
-scheduled checks omit this; see `helpers-and-liveness.md`.)
+scheduled checks omit this; see `helpers-and-liveness.md`.) List each open question as
+"Answer P3's question in <link>".
 
 ## 4. Plan
 
@@ -287,7 +290,7 @@ This task authorizes /wt:pr's implementer and reviewer subagents.
 Talk with PR threads using `t3_thread_send` (`mode: "queue"`). Prefixes from PR threads:
 `P3 question:`, `P3 screenshots: <path>`, `P3 report:`. Prefixes to PR threads:
 `Answer:`, `Screenshots reply: <path>`, `Feedback, no screenshot run:`, `Fix round <n> for <URL>.`,
-`Send your report.`, `Coordinator moved: <ID>`.
+`Send your report.`, `Coordinator moved: <ID>`. From question threads: `Q-P3 answer:`.
 
 PR threads send no progress messages, since each one costs you a full turn. You learn that a PR
 opened or moved from the turn-start refresh. When you need more than GitHub shows, read the
@@ -305,11 +308,9 @@ progress message from a PR thread on an older version (`P3 status:`, "pushed", "
 needs no reply. Handle a `PR open` in it as PR opened in Reports, and end the turn in one line.
 
 - **Questions:** Answer immediately if settled by the plan, a standing approval, or
-  `decisions.md` (and log in `decisions.md`). Otherwise mark `asking`, add to Waiting on the
-  user, and ask. Once the user answers, pass the answer on to the PR thread via `Answer:`, log it
-  in `decisions.md`, and remove it from Waiting on the user. When the user grants a standing
-  approval, record it and its scope under Standing approvals in the ledger and stop asking within
-  that scope. A thread that's blocked sends a question.
+  `decisions.md` (and log in `decisions.md`). Otherwise follow `question-threads.md`. When the
+  user grants a standing approval, record it and its scope under Standing approvals in the
+  ledger and stop asking within that scope. A thread that's blocked sends a question.
 - **Screenshots / helper sessions:** Read `<skill-dir>/references/helpers-and-liveness.md` for
   finding/starting `Screenshot generator: <name>`, sending requests, feedback holds, and
   freeing servers. Never open PNGs in the coordinator thread.

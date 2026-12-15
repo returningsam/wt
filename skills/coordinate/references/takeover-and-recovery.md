@@ -21,7 +21,11 @@ handed you the role with `/wt:coordinate-handoff`. After the Take the role check
    user-question tool."
 4. Copy the note's detail for each open question into Waiting on the user. Log the takeover in
    `decisions.md` and delete `handoff.md`, so a restart doesn't repeat these steps.
-5. Ask the user each question in Waiting on the user once, in one user-question tool call.
+5. Keep each question thread in Waiting on the user that is still live. Its answer goes to the
+   retired coordinator, which forwards it here. Launch a question thread, as
+   `question-threads.md` says, for each entry whose thread is gone or that has none. Don't send
+   question threads `Coordinator moved:`. They sit in a pending user question, so a queued
+   message would arrive only after they sent their answer.
 
 ## Legacy ledger migration
 
