@@ -11,7 +11,7 @@ Call `orchestrator_capabilities` before planning a batch and re-read it before e
 | `implementer` (`high`, `xhigh`) | `/wt:coordinate` PR threads and `/wt:pr` `high`/`xhigh` implementers | Provider's top coding model, effort = `high` or `xhigh` |
 | `implementer` (`medium`) | `/wt:pr` `medium` implementers (docs, copy, config, known small change) | Provider's mid model at `high` (`hydrogen-l-tf` on `antigravityCli`, `claude-sonnet-5-5` on `claudeAgent`); escalate to top coding model on retry if harder than judged |
 | `shots` | `/wt:shots` screenshot generator helper threads | `hydrogen-l-tf` at `high` on `antigravityCli` (separate Flash pool), falling back to `claude-sonnet-5-5` at `high` when Claude weekly headroom is `>= 30%`. Carve-out: use a top-tier coding model when `~/.cache/wt-shots/<repo>/runner/` does not exist yet (first-time runner setup) |
-| `question` | `/wt:coordinate` question threads | The coordinator's own provider's mid model at `medium` (`claude-sonnet-5-5` on `claudeAgent`, `hydrogen-l-tf` on `antigravityCli`); omit `options` when the model has no `effort` option |
+| `question` | `/wt:coordinate` question threads | Each eligible provider's mid model at `medium` (`claude-sonnet-5-5` on `claudeAgent`, `hydrogen-l-tf` on `antigravityCli`), picked by the Section 3 quota-aware routing with the coordinator's provider as the sticky default; omit `options` when the model has no `effort` option |
 | `reviewer-core` | `herd-review` Lenses 1 and 2, per-subsystem lenses | Provider's mid model at `high` (2-reviewer runs), or top model at `high` (mixed 3+ runs) |
 | `reviewer-risk` | `herd-review` risk-flag lenses (auth, migrations, concurrency, public API, money) | Provider's top model, effort = `xhigh` |
 | `reviewer-conventions` | `herd-review` Lens 3 standalone, or lone docs/copy/config review | `hydrogen-l-tf` at `medium` on `antigravityCli` (separate Flash pool), falling back to `claude-sonnet-5-5` at `medium` when Flash headroom is `< 30%` or `antigravityCli` is unavailable |
@@ -33,7 +33,7 @@ Match advertised models by family and tier from `orchestrator_capabilities` (pre
 | `antigravityCli` | `anthropic` | `fable-5.2` or `opus-5.5` (pool: `Third-Party Models`) | (use `claudeAgent` or Gemini mid) | Independent 20h `Third-Party Models` pool |
 | `codex` (when enabled) | `openai` | Top Codex coding model | Smaller Codex model | Read from `orchestrator_capabilities` |
 
-For `/wt:coordinate` dispatching `/wt:pr` threads, only route to providers that have the `wt` skills installed (currently `claudeAgent` and `antigravityCli`). Question threads run no skill, since their brief is inline, so they need none installed. For `herd-review` reviewers spawned via `delegate_task`, any enabled cloud provider with `canRunChildTask: true` is eligible because the full prompt is passed inline.
+For `/wt:coordinate` dispatching `/wt:pr` threads, only route to providers that have the `wt` skills installed (currently `claudeAgent` and `antigravityCli`). Question threads run no skill, since their brief is inline, so they need none installed. Any enabled provider with `canRunChildTask: true` and empty `constraints` is eligible for them. For `herd-review` reviewers spawned via `delegate_task`, any enabled cloud provider with `canRunChildTask: true` is eligible because the full prompt is passed inline.
 
 ## 3. Quota-aware routing
 
@@ -44,7 +44,7 @@ For any candidate `(provider, model)`:
 1. Keep only active applicable windows: `resetsAt` is absent or in the future, `modelIds` (when present) includes `model` (an empty `modelIds: []` matches no model), and for `claudeAgent` ignore model-scoped weekly windows (`id` starting with `seven_day_`, or `Weekly · <other model>`) that do not match `model`.
 2. Compute `headroom = min(window.leftPercent)` across applicable windows. Note the bottleneck window's `kind` (`session`, `weekly`, `monthly`, `other`) and `windowDurationMins`.
 3. Apply these rules in strict precedence order:
-   1. **Hard floor (`headroom <= 15%`).** Exclude this `(provider, model)` for new PR threads or heavy tasks. If every eligible pool is `<= 15%`, pause and ask the user.
+   1. **Hard floor (`headroom <= 15%`).** Exclude this `(provider, model)` for new PR threads or heavy tasks. If every eligible pool is `<= 15%`, pause and ask the user. A question thread has no pause. The coordinator asks that question as plain text in its own reply instead.
    2. **Mixed or missing usage data.** If no provider reports `usage`, stay on the coordinator's or session's own provider (`routing_reason: "no_usage_data"`). If some eligible providers report `usage` and others omit it, keep a provider with known healthy headroom (`>= 30%`) over an unknown-usage provider, and only fall back to an unknown-usage provider if all known-usage pools hit the `<= 15%` floor.
    3. **Intra-provider pool fallback on `antigravityCli`.** If the coordinator is on `antigravityCli` and its current pool has `< 30%` headroom, check the other independent `antigravityCli` top-tier pools (`Gemini Teamfood Models` for `gemini-4-neon`, `Gemini Pro Next` for `auto`, `Third-Party Models` for `fable-5.2` or `opus-5.5`) and pick the highest-headroom pool `>= 30%` (`routing_reason: "pool_fallback"`) before leaving `antigravityCli`.
    4. **Sticky default vs. 25-point headroom gap.** Keep the coordinator's (or session's) own provider while its `headroom >= 30%` and no other eligible provider has at least 25 percentage points more headroom (`routing_reason: "default"`). Otherwise pick the eligible provider/pool with the highest headroom (`routing_reason: "headroom_gap"` or `"hard_floor"`).
@@ -70,7 +70,7 @@ Let **Family A** be the implementer's model family (or the current session's fam
 
 ## 6. Outcome logging (`wt metrics log`)
 
-Log outcomes best-effort (never stall or fail a workflow if `wt metrics` is absent or exits non-zero). Set `repo` to `wt.name` from `<container>/.wt` when present, else the repo directory basename. Use canonical lens slugs (`correctness`, `regressions`, `conventions`, `risk`, `subsystem`) so buckets stay consistent.
+Question threads log nothing. Log other outcomes best-effort (never stall or fail a workflow if `wt metrics` is absent or exits non-zero). Set `repo` to `wt.name` from `<container>/.wt` when present, else the repo directory basename. Use canonical lens slugs (`correctness`, `regressions`, `conventions`, `risk`, `subsystem`) so buckets stay consistent.
 
 - **`/wt:coordinate` on dispatch:**
   `wt metrics log dispatch --json '{"repo":"<name>","pr_key":"P1","pr_thread_id":"<id>","coordinator_provider":"<p>","chosen_provider":"<p>","chosen_model":"<m>","effort":"<e>","routing_reason":"<default|headroom_gap|short_window_tie|hard_floor|pool_fallback|no_usage_data|user_override>","headroom":{"<provider>:<model>":{"left":<n>,"window":"<kind>"}}}'`

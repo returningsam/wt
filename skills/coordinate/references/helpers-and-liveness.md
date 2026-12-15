@@ -39,8 +39,11 @@ skipping an entry marked `asked here`:
 - Missing or archived, or `failed`, `interrupted`, or `cancelled`: relaunch it.
 
 To relaunch, stop the old thread with `t3_thread_interrupt` (`stop: true`) if it still exists
-and settle it. Start a new one with the same questions and the relaunch `clientRequestId`,
-record its link and ID in Waiting on the user, mark the entry `relaunched`, and log it in
+and settle it. If it failed on a usage limit, route the new one with the `question` role in
+`model-routing.md`, leaving out the provider that failed. If no other provider is eligible, ask
+the question as plain text in your reply and mark the entry `asked here`, as below. Start a new
+one with the same questions and the relaunch `clientRequestId`, record its link, ID, provider,
+and model in Waiting on the user, mark the entry `relaunched`, and log it in
 `decisions.md`. If a `relaunched` entry's thread fails too, settle it, ask the question as plain
 text in your reply (never with your user-question tool), mark the entry `asked here`, and list
 it in the next steps as "Answer P3's question above".
