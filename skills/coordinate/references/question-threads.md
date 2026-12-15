@@ -19,19 +19,18 @@ thread, up to four questions. A new question for a PR whose question thread is s
 its own question thread.
 
 Read `orchestrator_capabilities` before launching, and pick the provider and model with the
-`question` role in `model-routing.md`. That routing keeps your own provider unless another has
-much more headroom. If every eligible pool is at or below the 15% floor, launch no thread. Ask
-the questions as plain text in your reply (never with your user-question tool), add each to
-Waiting on the user marked `asked here`, and list it in the next steps as "Answer P3's question
-above".
+`question` role in `model-routing.md`. If every eligible pool is at or below the 15% floor,
+launch no thread. Ask the questions as plain text in your reply (never with your user-question
+tool), add each to Waiting on the user marked `asked here` with no thread, mark the row of any
+PR thread that sent one `asking`, and list it in the next steps as "Answer P3's question above".
 
 Each question thread has a key: the PR's key (or `plan`) and a short slug of its topic, such as
 `P3-base-branch` or `plan-v1`.
 
 ```
 t3_thread_launch(title: "Question: <name> P3 <short topic>", message: <brief>,
-                 modelSelection: {model: <chosen model>, instanceId: <chosen provider
-                                  instance ID>, options: <only if the model has effort>},
+                 modelSelection: {model: <chosen model>, instanceId: <chosen providerInstanceId>,
+                                  options: <{"effort": "medium"} if supported>},
                  delegatedFrom: {environmentId: <environment ID>, threadId: <this thread's ID>,
                                  title: <this thread's title>},
                  clientRequestId: "<repo>-Q-<key>-<date>")
