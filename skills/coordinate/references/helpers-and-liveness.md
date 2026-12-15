@@ -15,7 +15,8 @@ may be listed under a retired coordinator thread. Check it by its thread ID like
   `respond`, deciding each as Questions says. Key `answers` by each question's `id`, copied
   exactly as `read` returns it. The `id` is often the full question text, not its `header`, and
   a key that doesn't match reaches the thread as an empty answer. For a question the user still
-  has to answer, say the answer will follow as a message. Then remind the thread to message you.
+  has to answer, say the answer will follow as a message, and ask it in a question thread.
+  Then remind the thread to message you.
 - `running`, `starting`, `queued`, or `preparing`: leave it.
 - `idle` or `completed`: read its last few messages. If the last is a report, handle it under
   Reports. If it's a question or a screenshots message, handle it as
@@ -28,6 +29,22 @@ may be listed under a retired coordinator thread. Check it by its thread ID like
   (best-effort) and suggest the highest-headroom alternate provider if resending. Resending is
   a spend decision.
 
+Then read each question thread in Waiting on the user with `t3_thread_read` and `limit: 1`,
+skipping an entry marked `asked here`:
+
+- `pendingRequestCount` above 0, or `running`, `starting`, `queued`, `preparing`, or `waiting`:
+  leave it. The user hasn't answered yet.
+- `idle` or `completed`: read its last few messages. If they hold its answer, handle it as
+  `question-threads.md` says. Otherwise relaunch it.
+- Missing or archived, or `failed`, `interrupted`, or `cancelled`: relaunch it.
+
+To relaunch, stop the old thread with `t3_thread_interrupt` (`stop: true`) if it still exists
+and settle it. Start a new one with the same questions and the relaunch `clientRequestId`,
+record its link and ID in Waiting on the user, mark the entry `relaunched`, and log it in
+`decisions.md`. If a `relaunched` entry's thread fails too, settle it, ask the question as plain
+text in your reply (never with your user-question tool), mark the entry `asked here`, and list
+it in the next steps as "Answer P3's question above".
+
 Then, for each row whose screenshot request is `sent`, read the generator's thread. If that
 request's run has finished, read the reply and relay it as Helper sessions says. This catches a
 `t3_thread_wait` that timed out.
@@ -38,14 +55,15 @@ after switching provider. Say nothing when it exits 0.
 
 ## The scheduled check
 
-While any row owes a report, keep one scheduled task bound to this thread: `schedule_task` with
-the title `Liveness check: <name>`, `schedule: {type: "interval", everyMs: 1200000}`,
-`bindToCurrentThread: true`, and the prompt "Coordinator liveness check: read the ledger and
-run the liveness check. If no row owes a report, delete this scheduled task." At 20 minutes, a
-dead thread goes unnoticed for at most 20 minutes, at a cost of three coordinator turns an
-hour. Create it with the first dispatch, and keep its ID and the time of the last check in the
-ledger header. After a compaction or restart, look in `list_scheduled_tasks` for that exact
-title before creating one, and delete any duplicate.
+While any row owes a report or Waiting on the user has a question thread, keep one scheduled
+task bound to this thread: `schedule_task` with the title `Liveness check: <name>`,
+`schedule: {type: "interval", everyMs: 1200000}`, `bindToCurrentThread: true`, and the prompt
+"Coordinator liveness check: read the ledger and run the liveness check. If no row owes a
+report and no question thread is open, delete this scheduled task." At 20 minutes, a dead
+thread goes unnoticed for at most 20 minutes, at a cost of three coordinator turns an hour.
+Create it with the first dispatch or question thread, and keep its ID and the time of the last
+check in the ledger header. After a compaction or restart, look in `list_scheduled_tasks` for
+that exact title before creating one, and delete any duplicate.
 
 A turn the scheduled check started that finds nothing to act on ends with no reply text, or at
 most one line, and no next steps. When the last check ran less than 20 minutes ago, because the
@@ -117,9 +135,9 @@ screenshots message. While more feedback for a PR is clearly on the way, because
 more is coming or sends it piece by piece, cancel any queued generator run (ignoring its reply
 if already running), mark its request `held`, and don't reply yet. If the PR was `ready`, run
 `gh pr ready <n> -R <owner>/<repo> --undo` and mark it `pr-open` until the feedback settles.
-Add it to "Waiting on the user", and say above the next steps that its screenshots wait until
-the user says the feedback is all in. That message, or one that asks for the screenshots, ends
-the hold.
+The row's `held` request records the hold, so it gets no question thread. Say above the next
+steps that its screenshots wait until the user says the feedback is all in. That message, or
+one that asks for the screenshots, ends the hold.
 
 ## Fix rounds and thread recovery
 

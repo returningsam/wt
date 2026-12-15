@@ -11,6 +11,7 @@ Call `orchestrator_capabilities` before planning a batch and re-read it before e
 | `implementer` (`high`, `xhigh`) | `/wt:coordinate` PR threads and `/wt:pr` `high`/`xhigh` implementers | Provider's top coding model, effort = `high` or `xhigh` |
 | `implementer` (`medium`) | `/wt:pr` `medium` implementers (docs, copy, config, known small change) | Provider's mid model at `high` (`hydrogen-l-tf` on `antigravityCli`, `claude-sonnet-5-5` on `claudeAgent`); escalate to top coding model on retry if harder than judged |
 | `shots` | `/wt:shots` screenshot generator helper threads | `hydrogen-l-tf` at `high` on `antigravityCli` (separate Flash pool), falling back to `claude-sonnet-5-5` at `high` when Claude weekly headroom is `>= 30%`. Carve-out: use a top-tier coding model when `~/.cache/wt-shots/<repo>/runner/` does not exist yet (first-time runner setup) |
+| `question` | `/wt:coordinate` question threads | The coordinator's own provider's mid model at `medium` (`claude-sonnet-5-5` on `claudeAgent`, `hydrogen-l-tf` on `antigravityCli`); omit `options` when the model has no `effort` option |
 | `reviewer-core` | `herd-review` Lenses 1 and 2, per-subsystem lenses | Provider's mid model at `high` (2-reviewer runs), or top model at `high` (mixed 3+ runs) |
 | `reviewer-risk` | `herd-review` risk-flag lenses (auth, migrations, concurrency, public API, money) | Provider's top model, effort = `xhigh` |
 | `reviewer-conventions` | `herd-review` Lens 3 standalone, or lone docs/copy/config review | `hydrogen-l-tf` at `medium` on `antigravityCli` (separate Flash pool), falling back to `claude-sonnet-5-5` at `medium` when Flash headroom is `< 30%` or `antigravityCli` is unavailable |
@@ -32,7 +33,7 @@ Match advertised models by family and tier from `orchestrator_capabilities` (pre
 | `antigravityCli` | `anthropic` | `fable-5.2` or `opus-5.5` (pool: `Third-Party Models`) | (use `claudeAgent` or Gemini mid) | Independent 20h `Third-Party Models` pool |
 | `codex` (when enabled) | `openai` | Top Codex coding model | Smaller Codex model | Read from `orchestrator_capabilities` |
 
-For `/wt:coordinate` dispatching `/wt:pr` threads, only route to providers that have the `wt` skills installed (currently `claudeAgent` and `antigravityCli`). For `herd-review` reviewers spawned via `delegate_task`, any enabled cloud provider with `canRunChildTask: true` is eligible because the full prompt is passed inline.
+For `/wt:coordinate` dispatching `/wt:pr` threads, only route to providers that have the `wt` skills installed (currently `claudeAgent` and `antigravityCli`). Question threads run no skill, since their brief is inline, so they need none installed. For `herd-review` reviewers spawned via `delegate_task`, any enabled cloud provider with `canRunChildTask: true` is eligible because the full prompt is passed inline.
 
 ## 3. Quota-aware routing
 

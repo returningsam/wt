@@ -23,9 +23,9 @@ settling this thread, and forwarding later messages to the new coordinator. If t
 fails, it also authorizes the undo: renaming this thread back, linking and watching its open PRs
 again, recreating the scheduled check, and deleting `handoff.md`. Invoking it is the user asking
 for the new thread, so start it with `t3_thread_launch` even though T3 keeps that tool for
-threads the user asks for. Nothing else: no messages to PR threads or helper sessions, no
-answers to their pending requests, and nothing on GitHub beyond the unwatch and unlink. The new
-coordinator does the rest.
+threads the user asks for. Nothing else: no messages to PR threads, question threads, or helper
+sessions, no answers to their pending requests, and nothing on GitHub beyond the unwatch and
+unlink. The new coordinator does the rest.
 
 ## 1. Check the role
 
@@ -45,8 +45,8 @@ ID as `currentThreadId`, and its row gives the title. If the title starts with `
 Read the installed `/wt:coordinate`'s `The ledger` section (`<skill-dir>/../coordinate/SKILL.md`)
 and `The liveness check` section (`<skill-dir>/../coordinate/references/helpers-and-liveness.md`).
 Run the turn-start routine they describe, the PR refresh and the liveness check, but only to
-update the ledger. Anything it would send a PR thread, answer, or ask the user goes in the
-handoff note instead. Don't act on a merge or close the refresh finds, and leave that row's
+update the ledger. Anything it would send a PR thread, answer, relaunch, or ask the user goes in
+the handoff note instead. Don't act on a merge or close the refresh finds, and leave that row's
 status as it was, so the new coordinator's own refresh handles it under Follow the PRs.
 
 Then write the ledger in the format The ledger gives, rewriting what an older version wrote:
@@ -97,8 +97,8 @@ If it still fails, search with `t3_thread_search` for a thread titled `Coordinat
 other than this one, skipping archived threads. If one exists, the launch worked, so carry on
 with it. Otherwise undo the handoff, which resumes this thread's role: rename it back to
 `Coordinator: <name>`, link and watch each open PR again, recreate the scheduled check as
-`<skill-dir>/../coordinate/references/helpers-and-liveness.md`'s `The scheduled check` says if any
-row owes a report, delete `handoff.md`, and report the error. A later attempt gets a new
+`<skill-dir>/../coordinate/references/helpers-and-liveness.md`'s `The scheduled check` says,
+delete `handoff.md`, and report the error. A later attempt gets a new
 `clientRequestId`.
 
 Once the new thread exists, set the ledger header's `Coordinator thread:` line to its ID with
@@ -112,10 +112,10 @@ A thread whose title starts with `Coordinator (retired)` and whose ID isn't the 
 `Coordinator thread:` only forwards, including after a compaction or restart. If that line is
 missing or names this thread, tell the user once and do nothing.
 
-- A message from a PR thread, the screenshot generator, a delegated task's finish notice, or a
-  child's pending question: send it to the `Coordinator thread:` with `t3_thread_send` and
-  `mode: "queue"`, starting with `Forwarded from <this thread's link>:` and then the message as
-  it arrived.
+- A message from a PR thread, a question thread, the screenshot generator, a delegated task's
+  finish notice, or a child's pending question: send it to the `Coordinator thread:` with
+  `t3_thread_send` and `mode: "queue"`, starting with `Forwarded from <this thread's link>:` and
+  then the message as it arrived.
 - A message from the user: forward it the same way, verbatim, starting with
   `Forwarded from <this thread's link> (the user):`, and reply with one line that links the new
   coordinator thread.
