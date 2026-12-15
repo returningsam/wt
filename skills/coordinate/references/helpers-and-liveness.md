@@ -68,6 +68,9 @@ thread goes unnoticed for at most 20 minutes, at a cost of three coordinator tur
 Create it with the first dispatch or question thread, and keep its ID and the time of the last
 check in the ledger header. After a compaction or restart, look in `list_scheduled_tasks` for
 that exact title before creating one, and delete any duplicate.
+Once no row owes a report and no question thread is open, or the user stops coordinating,
+delete the task with `delete_scheduled_task` and remove its `Liveness check:` header line from the
+ledger.
 
 A turn the scheduled check started that finds nothing to act on ends with no reply text, or at
 most one line, and no next steps. When the last check ran less than 20 minutes ago, because the
