@@ -151,8 +151,9 @@ Header lines: `Repo: <owner>/<repo>`, `Container: <path>`, `Coordinator thread: 
   request). Move `merged` or `dropped` rows to `<container>/.coordinator/archive.md` with the
   date.
 - **Helper sessions.** Each helper's thread link and whether its resources are running.
-- **Waiting on the user.** Each open question, the PR it blocks, and its question thread's link
-  and ID.
+- **Waiting on the user.** Each open question, its key, the PR it blocks, and its question
+  thread's link and ID. When a row reaches `merged` or `dropped`, stop its moot questions as
+  `question-threads.md` says.
 
 Decisions go in `<container>/.coordinator/decisions.md` (one dated line each: question, answer,
 actor). Append only; never read it whole, search with `grep -i`. Search `archive.md` with
@@ -161,9 +162,8 @@ mismatched, follow `<skill-dir>/references/takeover-and-recovery.md`.
 
 ## 3. What needs the user
 
-Ask every decision through a question thread (`question-threads.md`). Give the PR, question,
-options with your recommendation, and what the answer unblocks. Handle everything else pending
-first, then batch one PR's open decisions (or the plan's) into one thread, up to four.
+Handle everything else pending first, then ask each decision through a question thread
+(`question-threads.md`).
 
 **Ask first:**
 
@@ -290,7 +290,7 @@ This task authorizes /wt:pr's implementer and reviewer subagents.
 Talk with PR threads using `t3_thread_send` (`mode: "queue"`). Prefixes from PR threads:
 `P3 question:`, `P3 screenshots: <path>`, `P3 report:`. Prefixes to PR threads:
 `Answer:`, `Screenshots reply: <path>`, `Feedback, no screenshot run:`, `Fix round <n> for <URL>.`,
-`Send your report.`, `Coordinator moved: <ID>`. From question threads: `Q-P3 answer:`.
+`Send your report.`, `Coordinator moved: <ID>`. From question threads: `Q-<key> answer:`.
 
 PR threads send no progress messages, since each one costs you a full turn. You learn that a PR
 opened or moved from the turn-start refresh. When you need more than GitHub shows, read the
@@ -316,8 +316,9 @@ needs no reply. Handle a `PR open` in it as PR opened in Reports, and end the tu
   freeing servers. Never open PNGs in the coordinator thread.
 - **Report owed & liveness check:** A row owes a report from dispatch, a fix round, or a
   resend. Clear it on report arrival, liveness escalation, merge, drop, or cancel. Once no row
-  owes a report, or the user stops coordinating, delete the scheduled check with
-  `delete_scheduled_task` and remove its `Liveness check:` header line from the ledger. See
+  owes a report and no question thread is open, or the user stops coordinating, delete the
+  scheduled check with `delete_scheduled_task` and remove its `Liveness check:` header line
+  from the ledger. See
   `<skill-dir>/references/helpers-and-liveness.md` for liveness and scheduled checks.
 
 ## 7. Reports

@@ -61,7 +61,7 @@ note short and put in it only what the ledger doesn't hold:
 - the date, this thread's ID and link (its `t3_thread_list` row), the reason (the argument, or
   what the user said), and the installed wt version;
 - for each question in the ledger's Waiting on the user, the detail the ledger lacks, such as
-  its exact wording and options, and its question thread's ID;
+  its exact wording and options;
 - feedback held for a PR;
 - screenshot requests in flight, with the generator's run IDs;
 - PR threads an older version started with `delegate_task`, with their thread IDs, since their
@@ -97,8 +97,8 @@ If it still fails, search with `t3_thread_search` for a thread titled `Coordinat
 other than this one, skipping archived threads. If one exists, the launch worked, so carry on
 with it. Otherwise undo the handoff, which resumes this thread's role: rename it back to
 `Coordinator: <name>`, link and watch each open PR again, recreate the scheduled check as
-`<skill-dir>/../coordinate/references/helpers-and-liveness.md`'s `The scheduled check` says if any
-row owes a report, delete `handoff.md`, and report the error. A later attempt gets a new
+`<skill-dir>/../coordinate/references/helpers-and-liveness.md`'s `The scheduled check` says,
+delete `handoff.md`, and report the error. A later attempt gets a new
 `clientRequestId`.
 
 Once the new thread exists, set the ledger header's `Coordinator thread:` line to its ID with
