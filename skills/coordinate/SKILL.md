@@ -34,7 +34,7 @@ branching, or approach. You never edit code yourself.
 - sending a PR thread up to two fix rounds for failing checks or failing screenshot rows the PR
   caused, and for conflicts that need no branching decision;
 - answering PR threads' questions that the plan, a standing approval, or an earlier decision
-  already settles;
+  already settles, and running a safe command a PR thread needs, per `need-requests.md`;
 - stopping your own PR threads with `t3_thread_interrupt` once the user agrees to cancel one,
   and settling them with `t3_thread_organize` once their PR merges or their row is dropped;
 - starting, stopping, and settling question threads;
@@ -182,8 +182,8 @@ Handle everything else pending first, then ask each decision through a question 
    config, or telemetry.
 7. **Spend.** More PR threads at once than agreed, a third fix round on one PR, a second retry
    after a failure, extra review rounds, or dispatching when all eligible providers are at or
-   below the 15% quota floor. (Quota-aware routing across already-enabled subscription providers
-   and mixed-model reviews in approved plans need no extra spend ask.)
+   below the 15% quota floor. (Quota routing across enabled providers and mixed-model reviews
+   in approved plans need no spend ask.)
 8. **GitHub.** Filing/commenting/editing/closing issues, closing PRs, requesting reviewers, and
    board moves other than `/wt:pr`'s two.
 9. **Stopping and cleanup.** Canceling a running PR thread, closing a helper session, `wt rm`
@@ -257,7 +257,8 @@ t3_thread_launch(title: "P1: <title>", message: <brief>,
 - Stacked PRs use `baseRef: "origin/<parent-branch>"`.
 - Omit `projectId`, modes, and `branch` (inherited from this thread; T3 names the branch).
 - Omit `modelSelection.options` when the chosen model advertises no `effort` option. Only
-  launch PR threads on an enabled provider that has `/wt:pr` installed.
+  launch PR threads on an enabled provider that has `/wt:pr` installed. On `antigravityCli`,
+  use its coordinated instance (`model-routing.md` Section 2).
 - `t3_thread_list` gives `currentThreadId` and title; `t3_environment_read` gives
   `environmentId`. Reuse `clientRequestId` on retry; use `<repo>-P1-r2-<date>` for a resend.
 
@@ -288,9 +289,9 @@ This task authorizes /wt:pr's implementer and reviewer subagents.
 ## 6. PR threads' messages and helper sessions
 
 Talk with PR threads using `t3_thread_send` (`mode: "queue"`). Prefixes from PR threads:
-`P3 question:`, `P3 screenshots: <path>`, `P3 report:`. Prefixes to PR threads:
-`Answer:`, `Screenshots reply: <path>`, `Feedback, no screenshot run:`, `Fix round <n> for <URL>.`,
-`Send your report.`, `Coordinator moved: <ID>`. From question threads: `Q-<key> answer:`.
+`P3 question:`, `P3 need:`, `P3 screenshots: <path>`, `P3 report:`. Prefixes to PR threads:
+`Answer:`, `Done:`, `Screenshots reply: <path>`, `Feedback, no screenshot run:`,
+`Fix round <n> for <URL>.`, `Send your report.`, `Coordinator moved: <ID>`. From question threads: `Q-<key> answer:`.
 
 PR threads send no progress messages, since each one costs you a full turn. You learn that a PR
 opened or moved from the turn-start refresh. When you need more than GitHub shows, read the
@@ -311,14 +312,12 @@ needs no reply. Handle a `PR open` in it as PR opened in Reports, and end the tu
   `decisions.md` (and log in `decisions.md`). Otherwise follow `question-threads.md`. When the
   user grants a standing approval, record it and its scope under Standing approvals in the
   ledger and stop asking within that scope. A thread that's blocked sends a question.
+- **Need:** Follow `<skill-dir>/references/need-requests.md`.
 - **Screenshots / helper sessions:** Read `<skill-dir>/references/helpers-and-liveness.md` for
   finding/starting `Screenshot generator: <name>`, sending requests, feedback holds, and
   freeing servers. Never open PNGs in the coordinator thread.
 - **Report owed & liveness check:** A row owes a report from dispatch, a fix round, or a
-  resend. Clear it on report arrival, liveness escalation, merge, drop, or cancel. Once no row
-  owes a report and no question thread is open, or the user stops coordinating, delete the
-  scheduled check with `delete_scheduled_task` and remove its `Liveness check:` header line
-  from the ledger. See
+  resend. Clear it on report arrival, liveness escalation, merge, drop, or cancel. See
   `<skill-dir>/references/helpers-and-liveness.md` for liveness and scheduled checks.
 
 ## 7. Reports

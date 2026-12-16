@@ -4,8 +4,8 @@
 
 A crashed PR thread may send nothing, so at the start of every turn, read each PR thread that
 owes you a report with `t3_thread_read` and `limit: 1`. Skip a row that is `asking` with a
-question open to the user, has a screenshot request `held` or `sent`, or whose question or
-screenshots message arrived this turn. A `delegate_task` child that an older version started
+question open to the user, has a screenshot request `held` or `sent`, or whose question,
+need, or screenshots message arrived this turn. A `delegate_task` child that an older version started
 may be listed under a retired coordinator thread. Check it by its thread ID like any other.
 
 - Missing or archived, or the read errors: clear its report owed and mark the row `asking`.
@@ -19,8 +19,9 @@ may be listed under a retired coordinator thread. Check it by its thread ID like
   Then remind the thread to message you.
 - `running`, `starting`, `queued`, or `preparing`: leave it.
 - `idle` or `completed`: read its last few messages. If the last is a report, handle it under
-  Reports. If it's a question or a screenshots message, handle it as
-  Questions or Helper sessions says. Otherwise send `Send your report.` and note it in the
+  Reports. If it's a question, a need, or a screenshots message, handle it as Questions,
+  `need-requests.md`, or Helper sessions says. If you already replied to its last need or
+  question, or are still running the need's command, leave it. Otherwise send `Send your report.` and note it in the
   ledger. If it's still silent at the next check, clear its report owed, mark the row `asking`,
   and bring it to the user.
 - `failed`, `interrupted`, or `cancelled` (a usage limit or a crash, for example): clear its
@@ -68,6 +69,9 @@ thread goes unnoticed for at most 20 minutes, at a cost of three coordinator tur
 Create it with the first dispatch or question thread, and keep its ID and the time of the last
 check in the ledger header. After a compaction or restart, look in `list_scheduled_tasks` for
 that exact title before creating one, and delete any duplicate.
+Once no row owes a report and no question thread is open, or the user stops coordinating,
+delete the task with `delete_scheduled_task` and remove its `Liveness check:` header line from the
+ledger.
 
 A turn the scheduled check started that finds nothing to act on ends with no reply text, or at
 most one line, and no next steps. When the last check ran less than 20 minutes ago, because the
